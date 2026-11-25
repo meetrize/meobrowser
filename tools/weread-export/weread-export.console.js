@@ -390,6 +390,17 @@
     return frameToLineObjs(frame).map((l) => l.text);
   }
 
+  // Markdown 链接里的 URL：把会被 Markdown 误当语法的字符转义。
+  // %5F 与 _ 等价（CDN 会正常解码），但不会再把 epub_635374_10 当成斜体 epub*635374*10。
+  function mdUrl(url) {
+    return String(url || '')
+      .replace(/_/g, '%5F')
+      .replace(/\*/g, '%2A')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29')
+      .replace(/\s/g, '%20');
+  }
+
   // 一帧绘制 -> 一页 markdown（文本 + 插图）
   function framePageMarkdown(frame) {
     const lines = frameToLineObjs(frame);
@@ -407,7 +418,7 @@
       .map((l) => ({ y: l.y, text: l.text }))
       .concat(images.map((i) => ({ y: i.y, image: i.src })));
     entries.sort((a, b) => a.y - b.y);
-    return entries.map((e) => (e.image ? `![图片](${e.image})` : e.text)).join('\n');
+    return entries.map((e) => (e.image ? `![图片](${mdUrl(e.image)})` : e.text)).join('\n');
   }
 
   // 插图可能不是画在 canvas 上，而是作为 DOM <img> 叠在页面上（horizontal reader 的
@@ -469,7 +480,7 @@
         const mine = domImgs.filter((i) => !usedImgs.has(i.src) && i.cx >= left - 2 && i.cx <= right + 2);
         if (mine.length) {
           mine.forEach((i) => usedImgs.add(i.src));
-          md = (md ? md + '\n' : '') + mine.map((i) => `![图片](${i.src})`).join('\n');
+          md = (md ? md + '\n' : '') + mine.map((i) => `![图片](${mdUrl(i.src)})`).join('\n');
         }
       }
       if (md) pages.push(md);
@@ -507,7 +518,7 @@
       if (tag === 'script' || tag === 'style') return;
       if (tag === 'img') {
         const src = node.currentSrc || node.src || '';
-        if (src && CONFIG.SAVE_IMAGES) parts.push(`\n![图片](${src})\n`);
+        if (src && CONFIG.SAVE_IMAGES) parts.push(`\n![图片](${mdUrl(src)})\n`);
         return;
       }
       node.childNodes.forEach(walk);
@@ -1510,6 +1521,7 @@
       pageLooksLikeTitle,
       trimBeforeTitle,
       snippet,
+      mdUrl,
       extractView,
       pressNextPage,
       realClick,
