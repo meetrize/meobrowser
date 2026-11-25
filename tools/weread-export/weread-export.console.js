@@ -32,8 +32,13 @@
     RESUME: true,            // 读取 localStorage 上次进度
     SKIP_LOCKED: true,       // 跳过目录里带锁的章节
     LIMIT: 0,                // >0 时只导出前 N 章，建议先 LIMIT: 2 试跑
-    DEBUG: false,            // 打印每页字数 / 前 60 字
+    DEBUG: false,            // 打印更多调试信息
+    LOG_PAGES: true,         // 每抓一页就在控制台打一行：页码 / 字数 / 开头几十字
     PAGER: 'keyboard',       // 翻页方式：'keyboard'（默认，风控不记鼠标点击）或 'button'
+
+    // —— 图片 ——
+    SAVE_IMAGES: true,       // 把插图以 ![图片](url) 写入 markdown
+    IMAGE_MIN_SIZE: 60,      // 小于这个尺寸（px）的图片视为图标，不导出
 
     // —— 节奏控制：都在区间内随机，模拟人工，降低被限流/卡死的概率 ——
     PAGE_TURN_MIN_MS: 1000,      // 每次翻页后至少等多久
@@ -124,9 +129,12 @@
     crossedBoundary: false,
   };
 
-  const bookId = (location.pathname.match(/\/web\/reader\/([0-9a-z]+)/i) || [])[1] || 'default';
-  // v2：旧版（只读 DOM）的进度里有残缺章节，换 key 避免误用
-  const storeKey = 'weread-export:v2:' + bookId;
+  // 阅读页 URL 形如 /web/reader/<bookId>k<chapterId>，
+  // 之前直接 [0-9a-z]+ 会把 k 后面的章节 id 也吞进 bookId，导致缓存 key 随章节变化。
+  const readerSeg = (location.pathname.match(/\/web\/reader\/([^/?#]+)/i) || [])[1] || '';
+  const bookId = readerSeg.split('k')[0] || 'default';
+  // v3：存 { meta, chapters }，用来区分「已完成」和「未完成」的缓存
+  const storeKey = 'weread-export:v3:' + bookId;
 
   /* ============================= 目录 ============================= */
 
@@ -175,8 +183,43 @@
 
   const CAP = {
     installed: false,
-    frames: new WeakMap(), // canvas -> { items: [{t,x,y,font,alpha,fill}] }
+    frames: new WeakMap(), // canvas -> { items, images, startedAt }
+    history: [], // 已经被下一页清掉、但还没被取走的帧
+    imageCalls: [], // 最近 drawImage 调用（排查图片用）
+    lastPaintAt: 0, // 最后一次绘制的时间，用于判断页面画完了没有
   };
+
+  function newFrame() {
+    const now = performance.now();
+    CAP.lastPaintAt = now;
+    return { items: [], images: [], startedAt: now };
+  }
+
+  // 开新一页：把上一帧（如果画过东西）存进历史，避免闪一下就丢页
+  function startFrame(canvas) {
+    const prev = CAP.frames.get(canvas);
+    if (prev && (prev.items.length || prev.images.length)) {
+      CAP.history.push(prev);
+      if (CAP.history.length > 40) CAP.history.splice(0, CAP.history.length - 40);
+    }
+    const f = newFrame();
+    CAP.frames.set(canvas, f);
+    return f;
+  }
+
+  function frameOf(canvas) {
+    let f = CAP.frames.get(canvas);
+    if (!f) {
+      f = newFrame();
+      CAP.frames.set(canvas, f);
+    }
+    return f;
+  }
+
+  // 最近 idleMs 毫秒内没有新的绘制 -> 这一页/这一屏已经画完了
+  function canvasIdle(idleMs = 350) {
+    return performance.now() - CAP.lastPaintAt >= idleMs;
+  }
 
   function installCanvasHook() {
     if (CAP.installed) return true;
@@ -185,13 +228,14 @@
 
     const origFillText = P.fillText;
     const origClearRect = P.clearRect;
+    const origDrawImage = P.drawImage;
 
     P.clearRect = function (x, y, w, h) {
       try {
         const c = this.canvas;
         // 清掉大半张画布 = 新的一页开始绘制；局部清空（高亮重绘）不算
         if (c && x <= 0 && y <= 0 && w >= c.width * 0.6 && h >= c.height * 0.6) {
-          CAP.frames.set(c, { items: [], startedAt: performance.now() });
+          startFrame(c);
         }
       } catch (_) {}
       return origClearRect.apply(this, arguments);
@@ -199,16 +243,13 @@
 
     P.fillText = function (text, x, y) {
       try {
+        CAP.lastPaintAt = performance.now();
         const s = text == null ? '' : String(text);
-        if (s.trim()) {
+        const visible = s.replace(/[\u200b-\u200f\u2060\ufeff]/g, '');
+        if (visible) {
           const c = this.canvas;
           if (c) {
-            let f = CAP.frames.get(c);
-            if (!f) {
-              f = { items: [], startedAt: performance.now() };
-              CAP.frames.set(c, f);
-            }
-            f.items.push({
+            frameOf(c).items.push({
               t: s,
               x: Number(x) || 0,
               y: Number(y) || 0,
@@ -222,6 +263,50 @@
       return origFillText.apply(this, arguments);
     };
 
+    // 插图是 drawImage 画上去的（DOM 里没有 <img>），记下图片地址和位置
+    P.drawImage = function (img) {
+      try {
+        CAP.lastPaintAt = performance.now();
+        const c = this.canvas;
+        const src = img && (img.currentSrc || img.src || '');
+        if (c && src) {
+          const args = arguments;
+          let dx;
+          let dy;
+          let dw;
+          let dh;
+          if (args.length >= 9) {
+            dx = args[5];
+            dy = args[6];
+            dw = args[7];
+            dh = args[8];
+          } else if (args.length >= 5) {
+            dx = args[1];
+            dy = args[2];
+            dw = args[3];
+            dh = args[4];
+          } else {
+            dx = args[1];
+            dy = args[2];
+          }
+          const w = Math.abs(Number(dw) || img.naturalWidth || img.width || 0);
+          const h = Math.abs(Number(dh) || img.naturalHeight || img.height || 0);
+          const alpha = typeof this.globalAlpha === 'number' ? this.globalAlpha : 1;
+
+          // 环形记录，方便 debugImages() 排查
+          const kind = (img && img.constructor && img.constructor.name) || typeof img;
+          CAP.imageCalls.push({ kind, src: String(src), w, h, alpha, at: Date.now() });
+          if (CAP.imageCalls.length > 80) CAP.imageCalls.shift();
+
+          if (w >= CONFIG.IMAGE_MIN_SIZE && h >= CONFIG.IMAGE_MIN_SIZE && alpha >= 0.5) {
+            frameOf(c).images.push({ src, x: Number(dx) || 0, y: Number(dy) || 0, w, h });
+            if (CONFIG.DEBUG) log(`  [img] ${Math.round(w)}x${Math.round(h)} α${alpha} ${String(src).slice(0, 70)}`);
+          }
+        }
+      } catch (_) {}
+      return origDrawImage.apply(this, arguments);
+    };
+
     // 有的代码用 canvas.width = ... 清空画布，也会开新的一页
     try {
       const descW = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
@@ -231,7 +316,7 @@
           get: descW.get,
           set(v) {
             descW.set.call(this, v);
-            CAP.frames.set(this, { items: [], startedAt: performance.now() });
+            startFrame(this);
           },
         });
       }
@@ -242,7 +327,7 @@
           get: descH.get,
           set(v) {
             descH.set.call(this, v);
-            CAP.frames.set(this, { items: [], startedAt: performance.now() });
+            startFrame(this);
           },
         });
       }
@@ -252,13 +337,13 @@
     return true;
   }
 
-  // 防截屏水印：数字串 / 低透明度
+  // 防截屏水印：很长的数字串 / 低透明度
   function isWatermark(it) {
     const compact = it.t.replace(/\s+/g, '');
-    if (compact.length >= 6 && /^[\d·:.\/\-]+$/.test(compact)) return true;
-    if (it.alpha < 0.95) return true;
+    if (compact.length >= 10 && /^[\d·:.\/\-]+$/.test(compact)) return true;
+    if (it.alpha < 0.8) return true;
     const m = /^rgba?\([^)]*,\s*([\d.]+)\s*\)$/.exec(it.fill);
-    if (m && Number(m[1]) < 0.9) return true;
+    if (m && Number(m[1]) < 0.8) return true;
     return false;
   }
 
@@ -267,8 +352,8 @@
     return m ? parseFloat(m[1]) : 16;
   }
 
-  // 一帧绘制 -> 若干行文本
-  function frameToLines(frame) {
+  // 一帧绘制 -> 若干行文本（带 y 坐标）
+  function frameToLineObjs(frame) {
     if (!frame || !frame.items.length) return [];
     const items = frame.items.filter((it) => !isWatermark(it));
     if (!items.length) return [];
@@ -296,8 +381,55 @@
         s += p.t;
       }
       s = s.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').replace(/\u00a0/g, ' ').trimEnd();
-      if (s.trim()) out.push(s);
+      if (s.trim()) out.push({ y: line.y, text: s });
     }
+    return out;
+  }
+
+  function frameToLines(frame) {
+    return frameToLineObjs(frame).map((l) => l.text);
+  }
+
+  // 一帧绘制 -> 一页 markdown（文本 + 插图）
+  function framePageMarkdown(frame) {
+    const lines = frameToLineObjs(frame);
+    const images = [];
+    if (CONFIG.SAVE_IMAGES && frame && frame.images && frame.images.length) {
+      const seen = new Set();
+      for (const im of frame.images) {
+        if (!im.src || seen.has(im.src)) continue;
+        seen.add(im.src);
+        images.push({ y: im.y + (im.h || 0) / 2, src: im.src });
+      }
+    }
+    if (!images.length) return lines.map((l) => l.text).join('\n');
+    const entries = lines
+      .map((l) => ({ y: l.y, text: l.text }))
+      .concat(images.map((i) => ({ y: i.y, image: i.src })));
+    entries.sort((a, b) => a.y - b.y);
+    return entries.map((e) => (e.image ? `![图片](${e.image})` : e.text)).join('\n');
+  }
+
+  // 插图可能不是画在 canvas 上，而是作为 DOM <img> 叠在页面上（horizontal reader 的
+  // HorizontalReaderRenderContentPassage）。这里把当前可见页面的图片收集起来。
+  const IMG_SKIP = '.reader_flyleaf_container, .horizontal_reader_back_cover_wrapper, .renderTargetPageInfo_header, .readerTopBar, .readerFooter, .readerCatalog, .readerChapterContentLoading';
+
+  function visibleDomImages() {
+    if (!CONFIG.SAVE_IMAGES) return [];
+    const root = document.querySelector('.renderTargetContainer') || document.querySelector('.readerChapterContent');
+    if (!root) return [];
+    const out = [];
+    const seen = new Set();
+    root.querySelectorAll('img').forEach((img) => {
+      if (img.closest(IMG_SKIP)) return;
+      const src = img.currentSrc || img.getAttribute('src') || '';
+      if (!src || seen.has(src)) return;
+      const r = img.getBoundingClientRect();
+      if (r.width < CONFIG.IMAGE_MIN_SIZE || r.height < CONFIG.IMAGE_MIN_SIZE) return;
+      seen.add(src);
+      out.push({ src, cx: r.left + r.width / 2, cy: r.top + r.height / 2 });
+    });
+    out.sort((a, b) => a.cy - b.cy);
     return out;
   }
 
@@ -307,19 +439,40 @@
     const ordered = canvases
       .map((c) => {
         let left = 0;
+        let right = 0;
         try {
-          left = c.getBoundingClientRect().left;
+          const r = c.getBoundingClientRect();
+          left = r.left;
+          right = r.right;
         } catch (_) {}
-        return { c, left };
+        return { c, left, right };
       })
       .sort((a, b) => a.left - b.left);
 
+    const domImgs = visibleDomImages();
+    const usedImgs = new Set();
     const pages = [];
-    for (const { c } of ordered) {
+    // 1) 已经被清掉的历史帧（只有带 since 的“增量取页”才带）
+    if (since) {
+      for (const f of CAP.history) {
+        if (f.startedAt < since) continue;
+        const md = framePageMarkdown(f);
+        if (md) pages.push(md);
+      }
+    }
+    // 2) 当前画布上的两页，按屏幕左右排序
+    for (const { c, left, right } of ordered) {
       const frame = CAP.frames.get(c);
-      if (!frame || (since && frame.startedAt < since)) continue;
-      const lines = frameToLines(frame);
-      if (lines.length) pages.push(lines.join('\n'));
+      const frameOk = frame && !(since && frame.startedAt < since);
+      let md = frameOk ? framePageMarkdown(frame) : '';
+      if (domImgs.length) {
+        const mine = domImgs.filter((i) => !usedImgs.has(i.src) && i.cx >= left - 2 && i.cx <= right + 2);
+        if (mine.length) {
+          mine.forEach((i) => usedImgs.add(i.src));
+          md = (md ? md + '\n' : '') + mine.map((i) => `![图片](${i.src})`).join('\n');
+        }
+      }
+      if (md) pages.push(md);
     }
     return pages;
   }
@@ -337,6 +490,35 @@
     return cc ? cc.innerText || '' : '';
   }
 
+  // DOM 版 markdown：只读真正的段落容器 .passage-content（滚动阅读模式），
+  // 不去扫封面/简介/工具栏，否则会把 UI 当成正文
+  function domPageMarkdown() {
+    const passages = Array.from(document.querySelectorAll('.readerChapterContent .passage-content'));
+    if (!passages.length) return '';
+    const parts = [];
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        const s = node.nodeValue;
+        if (s && s.trim()) parts.push(s);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style') return;
+      if (tag === 'img') {
+        const src = node.currentSrc || node.src || '';
+        if (src && CONFIG.SAVE_IMAGES) parts.push(`\n![图片](${src})\n`);
+        return;
+      }
+      node.childNodes.forEach(walk);
+    };
+    passages.forEach((p, i) => {
+      if (i) parts.push('\n');
+      walk(p);
+    });
+    return parts.join('');
+  }
+
   function cleanPageText(text) {
     return text
       .replace(/\r/g, '')
@@ -348,11 +530,53 @@
       .join('\n');
   }
 
+  function normalizeTitle(s) {
+    return String(s || '')
+      .replace(/[\s\u3000·:：,，.。!！?？'"“”‘’\-—…()（）【】\[\]]/g, '')
+      .trim();
+  }
+
+  // 控制台里展示的一行摘要：去掉换行、图片 URL 只留尾巴
+  function snippet(text, n = 70) {
+    const s = String(text || '')
+      .replace(/!\[图片\]\(([^)]*)\)/g, (m, url) => `[图片]…${String(url).slice(-24)}`)
+      .replace(/\s*\n\s*/g, ' / ');
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+
+  // 判断这一页是否以某章标题开头（允许标题被拆行）
+  function pageLooksLikeTitle(pageText, title) {
+    const t = normalizeTitle(title);
+    if (!t) return false;
+    const head = normalizeTitle(String(pageText || '').split('\n').slice(0, 3).join(''));
+    if (!head) return false;
+    if (head.includes(t)) return true;
+    const probe = t.slice(0, Math.min(12, t.length));
+    return probe.length >= 6 && head.includes(probe);
+  }
+
+  // 把标题行之前的内容去掉（双栏跨页时左页可能是上一章的尾巴）
+  function trimBeforeTitle(pageText, title) {
+    const lines = String(pageText || '').split('\n');
+    const t = normalizeTitle(title);
+    if (!t) return pageText;
+    for (let i = 0; i < Math.min(lines.length, 8); i++) {
+      const nt = normalizeTitle(lines[i]);
+      if (!nt) continue;
+      if (nt.includes(t) || (nt.length >= 6 && t.startsWith(nt.slice(0, Math.min(12, nt.length))))) {
+        return lines.slice(i).join('\n');
+      }
+    }
+    return pageText;
+  }
+
   // 当前视图 -> 页面文本数组（since: 只接受该时间之后重绘的 canvas 页）
   function extractView(since = 0) {
-    const cp = canvasPages(since);
+    let cp = canvasPages(since);
+    // 没有重绘时（比如目录项就是当前章节）用当前画面
+    if (!cp.length && since) cp = canvasPages(0);
     const canvasLen = cp.join('').length;
-    const dom = cleanPageText(domPageText());
+    const dom = cleanPageText(domPageMarkdown());
     if (canvasLen >= Math.max(10, dom.length)) return { pages: cp, engine: 'canvas' };
     return { pages: dom ? [dom] : [], engine: 'dom' };
   }
@@ -541,7 +765,7 @@
       const sig = viewSignature(view);
       if (sig) {
         if (sig === prevSig) {
-          if (++stable >= 2) {
+          if (++stable >= 2 && canvasIdle(300)) {
             // 内容跟跳章前一样，且不是「本来就在这一章」：可能还是上一章的残影
             if (sig === beforeSig && !sameChapterBefore) {
               stable = 0;
@@ -569,8 +793,16 @@
     if (state.stop) return { pages: [], ended: false, stopped: true };
     if (!first || !first.pages.length) throw new Error('正文为空' + paywallHint());
 
+    // 校验定位：章首页应该能看到章节标题
+    if (!pageLooksLikeTitle(first.pages[0], entry.title)) {
+      warn(
+        `⚠ 「${entry.title}」首屏没出现章节标题，可能定位不准：` +
+          first.pages[0].split('\n')[0].slice(0, 30) +
+          '（可用 __wereadExport.debugNav 排查）'
+      );
+    }
+
     state.engine = state.engine || first.engine;
-    const chKey = currentChapterKey();
     const startIdx = chapterTitles.indexOf(entry.title);
     const pages = [];
     const seen = new Set();
@@ -579,14 +811,26 @@
         if (t && !seen.has(t)) {
           seen.add(t);
           pages.push(t);
-          if (CONFIG.DEBUG) log(`  + ${t.length} 字：${t.slice(0, 60).replace(/\n/g, ' / ')}`);
+          if (CONFIG.LOG_PAGES || CONFIG.DEBUG) {
+            log(`  p${String(pages.length).padStart(2, '0')} | ${String(t.length).padStart(4, ' ')} 字 | ${snippet(t)}`);
+          }
         }
       }
     };
-    add(first.pages);
+
+    // 双栏跨页时，左页可能是上一章的尾巴：从本章标题那一页开始取
+    let startPages = first.pages.slice();
+    const startTitleIdx = startPages.findIndex((p) => pageLooksLikeTitle(p, entry.title));
+    if (startTitleIdx > 0) {
+      if (CONFIG.LOG_PAGES) log(`  （首屏左页是上一章尾巴，已丢弃）`);
+      startPages = startPages.slice(startTitleIdx);
+    } else if (startTitleIdx === 0) {
+      startPages[0] = trimBeforeTitle(startPages[0], entry.title);
+    }
+    add(startPages);
 
     let same = 0;
-    let lastSig = viewSignature(first);
+    let lastSig = viewSignature({ pages: startPages });
     let ended = false;
 
     for (let i = 0; i < CONFIG.MAX_PAGES; i++) {
@@ -597,7 +841,7 @@
       await sleep(pagePause());
 
       // 等这一页画完 / 跳到下一章；键盘没生效时自动退回点翻页按钮
-      let softDeadline = Date.now() + 3000;
+      let softDeadline = Date.now() + 4000;
       const hardLimit = () => softDeadline + CONFIG.STUCK_WAIT_MS;
       let buttonTried = CONFIG.PAGER === 'button';
       let view = null;
@@ -605,11 +849,8 @@
       let turned = false;
       for (;;) {
         if (state.stop) break;
-        if (chKey && currentChapterKey() !== chKey) {
-          ended = true;
-          state.crossedBoundary = true;
-          break;
-        }
+        // 注意：阅读器每翻过一个「小节」就会改 URL（changeChapter 用的是下一个
+        // chapterInfos 条目的 uid），所以 URL 变化不能当章末，否则每章只能抓到第一页。
         if (startIdx >= 0) {
           const selIdx = chapterTitles.indexOf(selectedTitle());
           if (selIdx > startIdx) {
@@ -622,6 +863,13 @@
         sig = viewSignature(view);
         if (sig && sig !== lastSig) {
           turned = true;
+          // 双栏时左右两页可能先后画完：等绘制安静下来再取一次，避免丢掉半页
+          const settleDeadline = Date.now() + 1200;
+          while (!state.stop && Date.now() < settleDeadline && !canvasIdle(300)) {
+            await sleep(120);
+          }
+          view = extractView(since);
+          sig = viewSignature(view);
           break;
         }
 
@@ -656,14 +904,22 @@
 
       if (!turned) {
         // 翻不动了：最后一章 / 单页模式 / 渲染没跟上
-        if (++same >= 2) break;
+        if (++same >= 3) break;
         continue;
       }
 
-      // 兜底：新一页开头就是下一章标题
-      if (nextEntryTitle && view.pages.length) {
-        const firstLine = view.pages[0].split('\n')[0].trim();
-        if (firstLine === nextEntryTitle || firstLine.startsWith(nextEntryTitle)) {
+      // 兜底 2：新一页的前几行出现了下一章标题（阅读器会在章首页画章节标题）
+      if (nextEntryTitle && view && view.pages.length) {
+        const cut = view.pages.findIndex((p) => pageLooksLikeTitle(p, nextEntryTitle));
+        if (cut === 0) {
+          ended = true;
+          state.crossedBoundary = true;
+          break;
+        }
+        if (cut > 0) {
+          // 左页还是本章最后一部分，只取到标题页之前
+          if (CONFIG.LOG_PAGES) log('  （右页已是下一章开头，留给下一章）');
+          add(view.pages.slice(0, cut));
           ended = true;
           state.crossedBoundary = true;
           break;
@@ -674,6 +930,10 @@
       lastSig = sig;
       state.pageCount++;
       add(view.pages);
+
+      if (pages.length === 81) {
+        warn(`⚠ 「${entry.title}」已翻 80 页还没识别到章末，章边界可能没识别到；可把 DEBUG 打开看日志。`);
+      }
 
       // 隔一阵子多歇一会
       if (
@@ -691,26 +951,59 @@
   }
 
   /* =========================== 进度存储 =========================== */
+  // 存的是 { meta: { completed, savedAt, skipped, failed, ... }, chapters: { index: chapter } }
 
-  function loadProgress() {
-    if (!CONFIG.RESUME) return {};
+  function loadStore() {
     try {
-      return JSON.parse(localStorage.getItem(storeKey) || '{}') || {};
+      const raw = JSON.parse(localStorage.getItem(storeKey) || 'null');
+      if (!raw || typeof raw !== 'object') return { meta: {}, chapters: {} };
+      if (raw.chapters && typeof raw.chapters === 'object') {
+        return { meta: raw.meta || {}, chapters: raw.chapters };
+      }
+      // 兼容旧格式（直接是 index -> chapter）
+      return { meta: {}, chapters: raw };
     } catch (_) {
-      return {};
+      return { meta: {}, chapters: {} };
     }
   }
 
-  function saveProgress() {
+  function saveProgress(meta = {}) {
     try {
-      const obj = {};
+      const chapters = {};
       state.chapters.forEach((c) => {
-        if (c) obj[c.index] = { index: c.index, title: c.title, level: c.level, text: c.text };
+        if (c) chapters[c.index] = { index: c.index, title: c.title, level: c.level, text: c.text };
       });
-      localStorage.setItem(storeKey, JSON.stringify(obj));
+      const payload = {
+        meta: {
+          title: state.bookTitle,
+          author: state.author,
+          skipped: state.skipped,
+          failed: state.failed,
+          done: state.chapters.length,
+          savedAt: Date.now(),
+          completed: false,
+          ...meta,
+        },
+        chapters,
+      };
+      localStorage.setItem(storeKey, JSON.stringify(payload));
     } catch (e) {
       warn('进度保存失败（可能超出 localStorage 容量），最终仍会下载', e);
     }
+  }
+
+  // 内存里没章节时，用 localStorage 的缓存拼文件（用于 download/toMarkdown）
+  function hydrateFromStore() {
+    if (state.chapters.length) return true;
+    const store = loadStore();
+    const list = Object.values(store.chapters || {}).filter((c) => c && typeof c.text === 'string');
+    if (!list.length) return false;
+    state.chapters = list;
+    state.skipped = Array.isArray(store.meta.skipped) ? store.meta.skipped : [];
+    state.failed = Array.isArray(store.meta.failed) ? store.meta.failed : [];
+    if (store.meta.title) state.bookTitle = store.meta.title;
+    if (store.meta.author) state.author = store.meta.author;
+    return true;
   }
 
   /* ============================= 输出 ============================= */
@@ -726,6 +1019,7 @@
   }
 
   function toMarkdown() {
+    if (!state.chapters.length) hydrateFromStore();
     const meta = bookMeta();
     const lines = [];
     lines.push(`# ${meta.title || state.bookTitle || '未命名'}`);
@@ -780,7 +1074,7 @@
 
   /* ============================= 主流程 ============================= */
 
-  async function run() {
+  async function run(options = {}) {
     if (state.running) {
       warn('已经在运行中，等待它结束，或先执行 __wereadExport.stop()');
       return;
@@ -819,12 +1113,32 @@
         toc.filter((x) => x.level > chapterLevel).map((x) => [x.title, x.level])
       );
 
-      const progress = loadProgress();
+      const store = loadStore();
       const validCached = (c) => c && typeof c.text === 'string' && c.text.length >= 50 && !looksLikePaywall(c.text);
-      const cachedCount = Object.values(progress).filter(validCached).length;
+      const cacheChapters = store.chapters || {};
+      const cacheCount = Object.values(cacheChapters).filter(validCached).length;
+      const cacheCompleted = !!store.meta.completed;
+
+      let progress = cacheChapters;
+      if (options.fresh) {
+        progress = {};
+        if (cacheCount) warn('已忽略上次缓存（fresh），重新读取正文。');
+      } else if (cacheCompleted) {
+        progress = {};
+        warn(
+          `这本书上次已导出完成（${cacheCount} 章），本次将重新读取正文。` +
+            '如果你只是想要上次的文件，执行 __wereadExport.download() 即可。'
+        );
+      } else if (!CONFIG.RESUME) {
+        progress = {};
+      } else if (cacheCount) {
+        log(`发现上次未完成进度 ${cacheCount} 章，将从断点继续（想整个重读请 __wereadExport.run({ fresh: true })）`);
+      }
+
+      const resumable = Object.values(progress).filter(validCached).length;
       log(
         `《${state.bookTitle || '未知书名'}》目录 ${toc.length} 项，按第 ${chapterLevel} 层导出 ${chapters.length} 章` +
-          (cachedCount ? `；发现上次进度 ${cachedCount} 章，将跳过` : '')
+          (resumable ? `；跳过已缓存 ${resumable} 章` : '')
       );
       log(
         document.querySelector(CANVAS_SCOPE)
@@ -835,12 +1149,16 @@
 
       let consecutiveFail = 0;
       let noReactionSkips = 0;
+      let aborted = false;
+      let lastIndex = -1;
       const todo = CONFIG.LIMIT > 0 ? chapters.slice(0, CONFIG.LIMIT) : chapters;
 
       for (let ci = 0; ci < todo.length; ci++) {
         const entry = todo[ci];
+        lastIndex = ci;
         if (state.stop) {
           warn('已手动停止');
+          aborted = true;
           break;
         }
 
@@ -852,8 +1170,11 @@
         const cached = progress[entry.index];
         if (validCached(cached)) {
           state.chapters.push(cached);
+          if (CONFIG.LOG_PAGES) log(`= [${ci + 1}/${todo.length}] ${entry.title}（缓存）`);
           continue;
         }
+
+        if (CONFIG.LOG_PAGES) log(`── [${ci + 1}/${todo.length}] ${entry.title} ──`);
 
         state.fatalProblem = '';
         const nextTitle = todo[ci + 1] ? todo[ci + 1].title : '';
@@ -955,9 +1276,13 @@
 
         if (stopped) {
           warn('已停止，本章未保存');
+          aborted = true;
           break;
         }
-        if (abort) break;
+        if (abort) {
+          aborted = true;
+          break;
+        }
         if (skippedItem) {
           await sleep(chapterPause());
           continue;
@@ -968,6 +1293,7 @@
           warn(`✖ [${ci + 1}/${todo.length}] ${entry.title}：${lastErr}`);
           if (consecutiveFail >= 3) {
             warn('连续 3 章没有正文，已停止。先执行 __wereadExport.diagnose() 看当前页面状态。');
+            aborted = true;
             break;
           }
         }
@@ -977,11 +1303,24 @@
         await sleep(cp);
       }
 
+      const reachedEnd = todo.length > 0 && lastIndex >= todo.length - 1;
+      const completed = !aborted && !state.stop && CONFIG.LIMIT === 0 && reachedEnd;
+      // 一个都没抓到就别把旧缓存覆盖成空
+      const savedNow = state.chapters.length > 0 || completed;
+      if (savedNow) saveProgress({ completed });
+
       log(
         `完成：成功 ${state.chapters.length} 章 / ${state.pageCount} 页，跳过 ${state.skipped.length} 章，失败 ${state.failed.length} 章` +
           (state.retries ? `，重试 ${state.retries} 次` : '')
       );
       if (state.failed.length) warn('失败章节：', state.failed);
+      log(
+        completed
+          ? '进度已标记为「已完成」；下次 run() 会重新读取正文（只想拿旧文件请 __wereadExport.download()）'
+          : savedNow
+            ? '进度已保存为「未完成」；下次 run() 会从断点继续（想全部重读请 __wereadExport.run({ fresh: true })）'
+            : '本次没有抓到新章节，已保持旧缓存不变'
+      );
 
       const ok = state.chapters.length;
       const bad = state.failed.length + state.skipped.length;
@@ -998,6 +1337,27 @@
   }
 
   /* ============================= 诊断 ============================= */
+
+  function debugImages() {
+    log(`最近 drawImage 调用 ${CAP.imageCalls.length} 次（只保留最近 80 次）`);
+    if (CAP.imageCalls.length) {
+      console.table(
+        CAP.imageCalls.map((x) => ({
+          kind: x.kind,
+          size: `${Math.round(x.w)}x${Math.round(x.h)}`,
+          alpha: x.alpha,
+          src: String(x.src || '').slice(0, 90),
+        }))
+      );
+    }
+    const perCanvas = Array.from(document.querySelectorAll(CANVAS_SCOPE)).map((c) =>
+      ((CAP.frames.get(c) || {}).images || []).map((i) => `${Math.round(i.w)}x${Math.round(i.h)} ${String(i.src).slice(0, 70)}`)
+    );
+    log('当前页面已捕获的图片（canvas 绘制）：', perCanvas);
+    log('当前页面 DOM 图层图片：', visibleDomImages().map((i) => String(i.src).slice(0, 90)));
+    log('如果这里全是 canvas/ImageBitmap 或尺寸很小，说明图片不是以 <img> 方式绘制的。');
+    return CAP.imageCalls.slice();
+  }
 
   // 只跑第 n 章（1 起），不写进度、不下载，用于快速验证
   async function testChapter(n = 1) {
@@ -1050,6 +1410,8 @@
 
     const v = extractView();
     log(`当前取文引擎：${v.engine}，页数 ${v.pages.length}`);
+    const imgs = Array.from(document.querySelectorAll(CANVAS_SCOPE)).flatMap((c) => (CAP.frames.get(c) || {}).images || []);
+    log(`当前画面图片：${imgs.length}${imgs.length ? '（' + imgs[0].src.slice(0, 60) + '）' : ''}`);
     log(`下一页按钮：${document.querySelector(NEXT_PAGE_BTN) ? '存在' : '不存在'}`);
     log(`加载层：${isLoadingLayer() ? '正在加载' : '无'}；错误层：${problemLayerText() ? problemLayerText().slice(0, 80) : '无'}`);
     const dlg = visibleDialogText();
@@ -1121,12 +1483,37 @@
     installCanvasHook,
     testChapter,
     debugNav,
+    debugImages,
     diagnose,
     reset: () => {
-      localStorage.removeItem(storeKey);
+      try {
+        localStorage.removeItem(storeKey);
+        // 顺手清掉旧版本遗留的缓存（包括把章节 id 也当书号的旧 key）
+        localStorage.removeItem('weread-export:v2:' + bookId);
+        localStorage.removeItem('weread-export:' + bookId);
+        if (readerSeg && readerSeg !== bookId) {
+          localStorage.removeItem('weread-export:v3:' + readerSeg);
+          localStorage.removeItem('weread-export:v2:' + readerSeg);
+          localStorage.removeItem('weread-export:' + readerSeg);
+        }
+      } catch (_) {}
       log('已清除本书导出进度');
     },
-    _internal: { stitchPages, promoteSubTitles, cleanPageText, frameToLines, extractView, pressNextPage, realClick },
+    _internal: {
+      stitchPages,
+      promoteSubTitles,
+      cleanPageText,
+      frameToLines,
+      framePageMarkdown,
+      domPageMarkdown,
+      visibleDomImages,
+      pageLooksLikeTitle,
+      trimBeforeTitle,
+      snippet,
+      extractView,
+      pressNextPage,
+      realClick,
+    },
   };
 
   installCanvasHook();

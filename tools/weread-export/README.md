@@ -8,8 +8,8 @@
 
 | 模式 | 正文位置 | 取文方式 |
 | --- | --- | --- |
-| 双栏 / 翻页（默认） | **画在 `<canvas>` 上**，DOM 里没有文字 | hook `CanvasRenderingContext2D.fillText` / `clearRect`，记录每一笔绘制，按坐标还原成页面文本 |
-| 上下滚动 / 旧版 | DOM 里的 `.passage-content` | 直接读 `innerText` |
+| 双栏 / 翻页（默认） | **画在 `<canvas>` 上**，DOM 里没有文字 | hook `fillText` / `clearRect` / `drawImage`，记录绘制内容，按坐标还原成页面文本；插图取 `drawImage` 的图片地址 |
+| 上下滚动 / 旧版 | DOM 里的 `.passage-content` | 读 `innerText`，`<img>` 转成 `![]()` |
 
 脚本流程：**点目录跳章 → 逐页翻页 → 每页取文 → 按章拼接 → 断点存 localStorage → 下载 `<书名>.md`**。
 
@@ -34,6 +34,18 @@
 4. 粘贴 `weread-export.console.js` 全文并回车
 5. 自动逐章抓取，结束后自动下载 `<书名>.md`
 
+运行时控制台会长这样，方便你逐页核对：
+
+```
+── [1/15] 第1章 神秘的庄家 ──
+  p01 |  742 字 | 第1章 神秘的庄家 / 本书讨论的是庄家。 / 庄家是指能在很大程度…
+  p02 |  806 字 | 所谓庄家，是指在证券市场中具备资金、信息等优势的团体…
+  （右页已是下一章开头，留给下一章）
+✔ [1/15] 第1章 神秘的庄家（24 页 / 18760 字）
+```
+
+想关掉逐页输出：`__wereadExport.config.LOG_PAGES = false`。
+
 **建议先试跑一章**，确认取文正常再全量：
 
 ```js
@@ -45,18 +57,20 @@ __wereadExport.testChapter(3)            // 只跑目录第 3 章，打印页数
 ## 可用命令
 
 ```js
-__wereadExport.run()          // 开始 / 继续（默认粘贴后自动开始）
-__wereadExport.stop()         // 尽快停止
-__wereadExport.testChapter(n) // 只跑第 n 章（不写进度、不下载），用于验证
-__wereadExport.download()     // 用已抓到的章节重新生成并下载 md
-__wereadExport.toMarkdown()   // 直接拿到 Markdown 字符串
-__wereadExport.toc()          // 打印解析到的目录
-__wereadExport.canvasPages()  // 当前 canvas 还原出的页面文本
-__wereadExport.pageText()     // 当前 DOM 文本
-__wereadExport.diagnose()     // 诊断：模式、canvas 页数、DOM 字数、可见弹窗
-__wereadExport.debugNav(n)    // 排查：打印第 n 章点击前后的 URL / 目录高亮 / 正文签名
-__wereadExport.reset()        // 清除本书的断点进度
-__wereadExport.state          // 运行状态、已抓章节、失败/跳过清单
+__wereadExport.run()             // 开始（上次已导出完成会自动重读；未完成则断点继续）
+__wereadExport.run({ fresh: true }) // 强制忽略缓存，整本重读
+__wereadExport.stop()            // 尽快停止
+__wereadExport.testChapter(n)    // 只跑第 n 章（不写进度、不下载），用于验证
+__wereadExport.download()        // 用已抓到的章节（或 localStorage 缓存）生成并下载 md
+__wereadExport.toMarkdown()      // 直接拿到 Markdown 字符串
+__wereadExport.toc()             // 打印解析到的目录
+__wereadExport.canvasPages()     // 当前 canvas 还原出的页面文本
+__wereadExport.pageText()        // 当前 DOM 文本
+__wereadExport.diagnose()        // 诊断：模式、canvas 页数、DOM 字数、可见弹窗
+__wereadExport.debugNav(n)       // 排查：打印第 n 章点击前后的 URL / 目录高亮 / 正文签名
+__wereadExport.debugImages()     // 排查：列出最近 drawImage 调用与当前页面捕获的图片
+__wereadExport.reset()           // 清除本书的断点进度
+__wereadExport.state             // 运行状态、已抓章节、失败/跳过清单
 ```
 
 ## 参数
@@ -79,8 +93,11 @@ __wereadExport.state          // 运行状态、已抓章节、失败/跳过清�
 | `RESUME` | `true` | 断点续跑（每章写入 localStorage） |
 | `SKIP_LOCKED` | `true` | 跳过目录里带锁的章节 |
 | `LIMIT` | `0` | `>0` 时只导出前 N 章 |
-| `DEBUG` | `false` | 打印每页字数、章间间隔等信息 |
+| `DEBUG` | `false` | 打印更多调试信息（面板/图片细节） |
+| `LOG_PAGES` | `true` | 每抓一页打印一行：页码 / 字数 / 开头几十字（排查用） |
 | `PAGER` | `'keyboard'` | 翻页方式：`'keyboard'`（默认，风控不记合成鼠标点击）/ `'button'`（点下一页按钮） |
+| `SAVE_IMAGES` | `true` | 导出插图，写成 `![图片](url)` |
+| `IMAGE_MIN_SIZE` | `60` | 小于该尺寸（px）的图片视为图标，不导出 |
 
 ## 输出格式
 
@@ -104,7 +121,17 @@ __wereadExport.state          // 运行状态、已抓章节、失败/跳过清�
 - 章标题取自目录的层级（一级 → `##`），更深层的小节标题会还原成 `###` / `####`
 - 跨页被切断的段落会自动接回同一行
 - canvas 模式下的「防截屏水印」（低透明度数字串）会被过滤
+- 插图会按页面上的纵坐标插入到文字之间：`![图片](https://...)`
 - 文末附「未导出（跳过）」和「未导出（抓取失败）」清单
+
+## 断点续跑与缓存
+
+- 每抓完一章就写一次 localStorage，并记录本次是否**已导出完成**。
+- 上次**已完成** → 再次 `run()` 会忽略缓存、重新读取正文，避免「一刷新就直接下载旧文件」。
+- 上次**未完成**（中途停止/报错/限流）→ 再次 `run()` 会从断点继续。
+- 想强制整本重读：`__wereadExport.run({ fresh: true })`。
+- 只想重新下载上次的内容（不重读）：`__wereadExport.download()`，会自动从缓存恢复。
+- 彻底清空本书进度：`__wereadExport.reset()`。
 
 ## 常见问题
 
@@ -116,6 +143,15 @@ __wereadExport.state          // 运行状态、已抓章节、失败/跳过清�
 - 微信读书的目录项点击处理里有 `event.clientX && event.clientY` 判断，旧的 `element.click()` 坐标是 `0,0` 会被忽略。新版已改成派发带坐标的真实鼠标事件。
 - 如果某章提示「点击目录后没有跳转（可能与前一项同属一个章节）」：这是阅读器的正常行为——比如「扉页」「版权信息」可能属于同一个阅读章节，无法单独跳转，脚本会跳过它以免重复或中断。
 - 仍想排查时：`__wereadExport.debugNav(2)` 会打印点击前后的 URL、目录高亮、正文签名。
+
+**图片没有导出 / 图片链接打不开**
+- 插图有两个来源：画在 canvas 上的（拦截 `drawImage`）和叠在页面上的 DOM `<img>`，两种都会抓。
+- 小于 `IMAGE_MIN_SIZE` 的图标会被过滤；低透明度（水印）也会被过滤。
+- 先执行 `__wereadExport.debugImages()`，会把最近 80 次 `drawImage` 调用（类型/尺寸/透明度/地址）和当前页面已捕获的图片都列出来。
+  - 全是 `canvas`/`ImageBitmap` 或尺寸很小 → 这张图不是以 URL 方式绘制的，拿不到地址。
+  - 有正常 URL 但没进正文 → 把 `IMAGE_MIN_SIZE` 调小（如 `20`）再试。
+- 微信读书的图片在 CDN 上，通常能直接访问；如果打不开，可能是 CDN 带了防盗链，可以下载后把 `![]()` 改成本地路径。
+- PDF / 扫描版整页是一个大图，不属于此列的段落文字。
 
 **某章只有几个字 / 正文为空**
 1. 先 `__wereadExport.diagnose()`：
@@ -132,6 +168,13 @@ __wereadExport.state          // 运行状态、已抓章节、失败/跳过清�
 **`diagnose()` 显示 canvas 页数一直是 0，但页面上明明有字**
 - 可能是 PDF / 扫描版（文字是图片，不是 `fillText` 绘制的），这种书不支持导出。
 - 也可以试试在阅读设置里切到「上下滚动阅读」，脚本会自动改用 DOM 取文。
+
+**某一章只抓到第一页 / 后面几页全没了**
+- 已修：阅读器每翻过一个「小节」都会改 URL（`changeChapter` 用的是下一个 TOC 条目的 uid），旧版把 URL 变化当成了章末。现在章末只看**目录高亮变成后面的章级标题**，或**新一页出现下一章标题**。
+- 如果日志里出现「已翻 80 页还没识别到章末」，把 `DEBUG` 打开重跑，看每页抓到的文字。
+
+**某一章开头多了上一章的尾巴**
+- 双栏模式一屏可能同时显示上一章末尾和本章开头。脚本会从「本章标题出现的那一页」开始取，并裁掉标题行之前的内容。
 
 **每章只抓到一页**
 - `PAGE_TURN_MIN_MS`/`MAX_MS` 调大，确认阅读器点「下一页」能正常翻页；
