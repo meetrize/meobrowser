@@ -1,5 +1,21 @@
 # 微信读书网页版正文导出为 Markdown
 
+## 浏览器内置插件（推荐，面向普通用户）
+
+MeoBrowser 已经内置了一个页面插件「**微信读书 · 一键导出**」：
+
+1. 打开任意 `https://weread.qq.com/web/reader/...` 阅读页（需已登录）
+2. 右下角会出现蓝色按钮「**导出本书**」
+3. 点一下就开始导出，按钮会实时显示进度（`导出中 3 章 · 12 页`），再点一下可停止
+4. 完成后自动下载 `<书名>.md`，在浏览器的下载列表里
+
+插件默认启用，可以在「页面插件」面板里开关（关掉后刷新页面按钮就消失）。
+代码位置：`SimpleBrowser/PagePack/BundledPacks/weread-export/`，由 `PagePackSeedInstaller` 在启动时安装、`Makefile` 打进 `Resources/BundledPacks/`。
+
+> 说明：本 README 下面讲的是“在 Chrome DevTools 里粘贴脚本”的开发者用法，适合排查问题或非 MeoBrowser 环境。
+
+---
+
 把 `https://weread.qq.com/web/reader/...` 阅读页里的整本书按章抓下来，合并成一个 Markdown 文件。
 
 ## 原理

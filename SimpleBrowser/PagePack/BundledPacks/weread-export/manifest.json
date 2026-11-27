@@ -1,0 +1,23 @@
+{
+  "id": "weread-export",
+  "name": "微信读书 · 一键导出",
+  "version": "1.0.0",
+  "description": "在微信读书网页版阅读页右下角显示「导出本书」按钮，按目录逐页抓取正文与插图，导出为 Markdown。需要已登录且对这本书有阅读权限。导出内容仅供个人阅读使用。",
+  "author": "MeoBrowser",
+  "sourceURL": "bundle://weread-export",
+  "enabled": true,
+  "matches": [
+    "*://weread.qq.com/*"
+  ],
+  "excludes": [],
+  "files": [
+    {
+      "name": "weread-export.js",
+      "kind": "js",
+      "runAt": "document-end",
+      "mainFrameOnly": true
+    }
+  ],
+  "createdAt": 1795593600,
+  "updatedAt": 1795593600
+}

@@ -9,6 +9,7 @@ static NSArray<NSString *> *MeoBundledSeedFolderNames(void) {
         @"nytimes-paywall-remover",
         @"bloomberg-paywall-remover",
         @"bloomberg-reader-mode",
+        @"weread-export",
     ];
 }
 
