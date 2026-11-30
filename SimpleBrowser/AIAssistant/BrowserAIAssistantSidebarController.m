@@ -472,6 +472,10 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, strong) NSView *topEdgeSeparator;
 @property (nonatomic, strong) NSView *headerBottomSeparator;
 @property (nonatomic, strong) NSView *mainColumn;
+@property (nonatomic, strong) NSLayoutConstraint *mainColumnLeadingConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *mainColumnTrailingConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *collapsedMainColumnWidthConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *collapsedRailTrailingConstraint;
 @property (nonatomic, strong) NSView *chatPane;
 @property (nonatomic, strong) NSView *createSessionPane;
 
@@ -786,9 +790,21 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 
         [self.mainColumn.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.mainColumn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        [self.mainColumn.leadingAnchor constraintEqualToAnchor:self.railSeparator.trailingAnchor],
-        [self.mainColumn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
     ]];
+
+    // 展开：主栏撑满；折叠：主栏宽归零并让竖条贴右，避免 intrinsic 把工具条挤扁/挡点击
+    self.mainColumnLeadingConstraint =
+        [self.mainColumn.leadingAnchor constraintEqualToAnchor:self.railSeparator.trailingAnchor];
+    self.mainColumnTrailingConstraint =
+        [self.mainColumn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor];
+    self.collapsedMainColumnWidthConstraint =
+        [self.mainColumn.widthAnchor constraintEqualToConstant:0];
+    self.collapsedRailTrailingConstraint =
+        [self.leftRail.trailingAnchor constraintEqualToAnchor:root.trailingAnchor];
+    self.mainColumnLeadingConstraint.active = YES;
+    self.mainColumnTrailingConstraint.active = YES;
+    self.collapsedMainColumnWidthConstraint.active = NO;
+    self.collapsedRailTrailingConstraint.active = NO;
 
     self.view = root;
     [self showPane:AIAssistantPaneChat];
@@ -866,6 +882,72 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     return rail;
 }
 
+- (void)buildHeaderStatusControls {
+    self.statusDot = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.statusDot.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusDot.wantsLayer = YES;
+    self.statusDot.layer.cornerRadius = 3.5;
+    self.statusDot.layer.backgroundColor = NSColor.systemGrayColor.CGColor;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.statusDot.widthAnchor constraintEqualToConstant:7],
+        [self.statusDot.heightAnchor constraintEqualToConstant:7],
+    ]];
+
+    self.connectionStatusButton = [NSButton buttonWithTitle:@"未连接"
+                                                     target:self
+                                                     action:@selector(connectClicked:)];
+    self.connectionStatusButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.connectionStatusButton.bezelStyle = NSBezelStyleRounded;
+    self.connectionStatusButton.controlSize = NSControlSizeMini;
+    self.connectionStatusButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    self.connectionStatusButton.toolTip = @"点击连接 AI 网页";
+    [self.connectionStatusButton setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.connectionStatusButton setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.focusTabButton = [NSButton buttonWithTitle:@"显示" target:self action:@selector(focusTabClicked:)];
+    self.focusTabButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.focusTabButton.bezelStyle = NSBezelStyleRounded;
+    self.focusTabButton.controlSize = NSControlSizeMini;
+    self.focusTabButton.font = [NSFont systemFontOfSize:11];
+    self.focusTabButton.toolTip = @"显示已绑定的 AI 网页标签";
+    self.focusTabButton.hidden = YES;
+
+    self.autoConnectCheckbox = [NSButton checkboxWithTitle:@"自动连接"
+                                                    target:self
+                                                    action:@selector(autoConnectToggled:)];
+    self.autoConnectCheckbox.translatesAutoresizingMaskIntoConstraints = NO;
+    self.autoConnectCheckbox.controlSize = NSControlSizeMini;
+    self.autoConnectCheckbox.font = [NSFont systemFontOfSize:11];
+    self.autoConnectCheckbox.toolTip = @"打开 AI 助手时自动连接；AI 网页关闭后 5 秒自动重连";
+    self.autoConnectCheckbox.state = BrowserAIAssistantPreferences.sharedPreferences.autoConnect
+        ? NSControlStateValueOn : NSControlStateValueOff;
+    [self.autoConnectCheckbox setContentHuggingPriority:NSLayoutPriorityRequired
+                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.statusRow = [NSStackView stackViewWithViews:@[
+        self.statusDot, self.connectionStatusButton, self.focusTabButton, self.autoConnectCheckbox
+    ]];
+    self.statusRow.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    self.statusRow.alignment = NSLayoutAttributeCenterY;
+    self.statusRow.spacing = 6;
+    self.statusRow.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 0);
+    [self.statusRow setCustomSpacing:8 afterView:self.connectionStatusButton];
+    [self.statusRow setCustomSpacing:4 afterView:self.focusTabButton];
+    [self.statusRow setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.moreButton = [NSButton buttonWithTitle:@"⋯" target:self action:@selector(moreClicked:)];
+    self.moreButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.moreButton.bezelStyle = NSBezelStyleInline;
+    self.moreButton.bordered = NO;
+    self.moreButton.toolTip = @"更多";
+    [self.moreButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+}
+
 - (NSView *)buildMainColumn {
     NSView *col = [[NSView alloc] initWithFrame:NSZeroRect];
     col.translatesAutoresizingMaskIntoConstraints = NO;
@@ -882,6 +964,12 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.titleLabel.bezeled = NO;
     self.titleLabel.drawsBackground = NO;
     self.titleLabel.delegate = self;
+    [self.titleLabel setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.titleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    [self buildHeaderStatusControls];
 
     self.closeBtn = [self composerIconButtonSymbol:@"xmark"
                                           fallback:@"✕"
@@ -896,9 +984,9 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.headerBottomSeparator.wantsLayer = YES;
     self.headerBottomSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
 
-    [headerBar addSubview:self.titleLabel];
-    [headerBar addSubview:self.closeBtn];
-    [headerBar addSubview:self.headerBottomSeparator];
+    for (NSView *v in @[self.titleLabel, self.statusRow, self.moreButton, self.closeBtn, self.headerBottomSeparator]) {
+        [headerBar addSubview:v];
+    }
 
     self.chatPane = [self buildChatPane];
     self.createSessionPane = [self buildCreateSessionPane];
@@ -915,10 +1003,17 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 
         [self.titleLabel.leadingAnchor constraintEqualToAnchor:headerBar.leadingAnchor constant:12],
         [self.titleLabel.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
-        [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.closeBtn.leadingAnchor constant:-8],
+
+        [self.statusRow.leadingAnchor constraintEqualToAnchor:self.titleLabel.trailingAnchor constant:10],
+        [self.statusRow.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
+        [self.statusRow.trailingAnchor constraintLessThanOrEqualToAnchor:self.moreButton.leadingAnchor constant:-6],
+        [self.statusRow.heightAnchor constraintEqualToConstant:22],
 
         [self.closeBtn.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
         [self.closeBtn.trailingAnchor constraintEqualToAnchor:headerBar.trailingAnchor constant:-10],
+
+        [self.moreButton.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
+        [self.moreButton.trailingAnchor constraintEqualToAnchor:self.closeBtn.leadingAnchor constant:-2],
 
         [self.headerBottomSeparator.leadingAnchor constraintEqualToAnchor:headerBar.leadingAnchor],
         [self.headerBottomSeparator.trailingAnchor constraintEqualToAnchor:headerBar.trailingAnchor],
@@ -941,62 +1036,6 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (NSView *)buildChatPane {
     NSView *pane = [[NSView alloc] initWithFrame:NSZeroRect];
     pane.translatesAutoresizingMaskIntoConstraints = NO;
-
-    self.statusDot = [[NSView alloc] initWithFrame:NSZeroRect];
-    self.statusDot.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusDot.wantsLayer = YES;
-    self.statusDot.layer.cornerRadius = 3.5;
-    self.statusDot.layer.backgroundColor = NSColor.systemGrayColor.CGColor;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.statusDot.widthAnchor constraintEqualToConstant:7],
-        [self.statusDot.heightAnchor constraintEqualToConstant:7],
-    ]];
-
-    self.connectionStatusButton = [NSButton buttonWithTitle:@"未连接"
-                                                     target:self
-                                                     action:@selector(connectClicked:)];
-    self.connectionStatusButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.connectionStatusButton.bezelStyle = NSBezelStyleRounded;
-    self.connectionStatusButton.controlSize = NSControlSizeMini;
-    self.connectionStatusButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    self.connectionStatusButton.toolTip = @"点击连接 AI 网页";
-    [self.connectionStatusButton setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
-
-    self.focusTabButton = [NSButton buttonWithTitle:@"显示" target:self action:@selector(focusTabClicked:)];
-    self.focusTabButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.focusTabButton.bezelStyle = NSBezelStyleRounded;
-    self.focusTabButton.controlSize = NSControlSizeMini;
-    self.focusTabButton.font = [NSFont systemFontOfSize:11];
-    self.focusTabButton.toolTip = @"显示已绑定的 AI 网页标签";
-    self.focusTabButton.hidden = YES;
-
-    self.autoConnectCheckbox = [NSButton checkboxWithTitle:@"自动连接"
-                                                    target:self
-                                                    action:@selector(autoConnectToggled:)];
-    self.autoConnectCheckbox.translatesAutoresizingMaskIntoConstraints = NO;
-    self.autoConnectCheckbox.controlSize = NSControlSizeMini;
-    self.autoConnectCheckbox.font = [NSFont systemFontOfSize:11];
-    self.autoConnectCheckbox.toolTip = @"打开 AI 助手时自动连接；AI 网页关闭后 5 秒自动重连";
-    self.autoConnectCheckbox.state = BrowserAIAssistantPreferences.sharedPreferences.autoConnect
-        ? NSControlStateValueOn : NSControlStateValueOff;
-
-    self.statusRow = [NSStackView stackViewWithViews:@[
-        self.statusDot, self.connectionStatusButton, self.focusTabButton, self.autoConnectCheckbox
-    ]];
-    self.statusRow.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    self.statusRow.alignment = NSLayoutAttributeCenterY;
-    self.statusRow.spacing = 6;
-    self.statusRow.edgeInsets = NSEdgeInsetsMake(0, 0, 0, 0);
-    [self.statusRow setCustomSpacing:8 afterView:self.connectionStatusButton];
-    [self.statusRow setCustomSpacing:4 afterView:self.focusTabButton];
-
-    self.moreButton = [NSButton buttonWithTitle:@"⋯" target:self action:@selector(moreClicked:)];
-    self.moreButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.moreButton.bezelStyle = NSBezelStyleInline;
-    self.moreButton.bordered = NO;
-    self.moreButton.toolTip = @"更多";
 
     self.chatPanel = [[BrowserAIAssistantChatPanel alloc] initWithFrame:NSZeroRect];
     self.chatPanel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1265,8 +1304,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.inputScroll = inputScroll;
     self.inputView = input;
 
-    for (NSView *v in @[self.statusRow, self.moreButton,
-                        self.chatPanel, self.recipeButtonStack,
+    for (NSView *v in @[self.chatPanel, self.recipeButtonStack,
                         self.pageContextToggleButton,
                         self.pageContextAutoRecaptureCheckbox, self.pageContextRecaptureButton,
                         self.pageContextPanel, inputBox]) {
@@ -1274,15 +1312,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     }
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.statusRow.topAnchor constraintEqualToAnchor:pane.topAnchor constant:2],
-        [self.statusRow.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:12],
-        [self.statusRow.trailingAnchor constraintLessThanOrEqualToAnchor:self.moreButton.leadingAnchor constant:-4],
-        [self.statusRow.heightAnchor constraintEqualToConstant:22],
-
-        [self.moreButton.centerYAnchor constraintEqualToAnchor:self.statusRow.centerYAnchor],
-        [self.moreButton.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-12],
-
-        [self.chatPanel.topAnchor constraintEqualToAnchor:self.statusRow.bottomAnchor constant:6],
+        [self.chatPanel.topAnchor constraintEqualToAnchor:pane.topAnchor constant:8],
         [self.chatPanel.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:12],
         [self.chatPanel.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-12],
         [self.chatPanel.heightAnchor constraintGreaterThanOrEqualToConstant:120],
@@ -1450,7 +1480,30 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.mainColumn.hidden = collapsed;
     self.railSeparator.hidden = collapsed;
     self.resizeHandle.hidden = collapsed;
+
+    // 先切约束再改宽，避免折叠动画过程中主栏仍争宽度
+    if (collapsed) {
+        self.mainColumnTrailingConstraint.active = NO;
+        self.collapsedMainColumnWidthConstraint.active = YES;
+        self.collapsedRailTrailingConstraint.active = YES;
+        // leading 仍挂在分隔线后，宽为 0，不参与争宽
+        self.mainColumnLeadingConstraint.active = YES;
+    } else {
+        self.collapsedRailTrailingConstraint.active = NO;
+        self.collapsedMainColumnWidthConstraint.active = NO;
+        self.mainColumnLeadingConstraint.active = YES;
+        self.mainColumnTrailingConstraint.active = YES;
+    }
+
+    if (collapsed) {
+        // 保证工具条在最前可点（顶边线除外）
+        [self.view addSubview:self.leftRail positioned:NSWindowAbove relativeTo:self.mainColumn];
+        [self.view addSubview:self.topEdgeSeparator positioned:NSWindowAbove relativeTo:nil];
+    }
+
     [self updateCollapseButtonAppearance];
+    [self.view layoutSubtreeIfNeeded];
+
     if (!self.visible) return;
     CGFloat target = [self displayedWidth];
     if (animated) {
