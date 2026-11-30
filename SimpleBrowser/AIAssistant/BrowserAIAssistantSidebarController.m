@@ -32,6 +32,8 @@ static const CGFloat kSidebarDefaultWidth = 400.0;
 static const CGFloat kSidebarMinWidth = 320.0;
 static const CGFloat kSidebarMaxWidthFraction = 0.80;
 static const CGFloat kRailWidth = 30.0;
+static const CGFloat kRailLeadingInset = 6.0;
+static const CGFloat kCollapsedSidebarWidth = kRailLeadingInset + kRailWidth; // 仅竖工具条
 static const CGFloat kRailButtonSize = 24.0;
 static const CGFloat kCitationChipRowHeight = 24.0;
 static const CGFloat kCitationChipSpacing = 4.0;
@@ -464,11 +466,14 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, strong) BrowserAIAssistantResizeView *resizeHandle;
 
 @property (nonatomic, assign) AIAssistantPane pane;
+@property (nonatomic, assign) BOOL collapsed;
 @property (nonatomic, strong) NSView *leftRail;
+@property (nonatomic, strong) NSView *railSeparator;
 @property (nonatomic, strong) NSView *mainColumn;
 @property (nonatomic, strong) NSView *chatPane;
 @property (nonatomic, strong) NSView *createSessionPane;
 
+@property (nonatomic, strong) NSButton *collapseButton;
 @property (nonatomic, strong) NSButton *plusButton;
 @property (nonatomic, strong) NSButton *historyButton;
 @property (nonatomic, strong) NSButton *skillsButton;
@@ -560,12 +565,14 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         CGFloat w = BrowserAIAssistantPreferences.sharedPreferences.sidebarWidth;
         if (w < kSidebarMinWidth) w = kSidebarDefaultWidth;
         _currentWidth = w;
+        _collapsed = BrowserAIAssistantPreferences.sharedPreferences.sidebarCollapsed;
         _pane = AIAssistantPaneChat;
         _citations = [NSMutableArray array];
         _pendingAttachments = [NSMutableArray array];
         _layerCheckboxes = [NSMutableDictionary dictionary];
         _pageContextExpanded = NO;
         [self buildUI];
+        [self applyCollapsedLayoutAnimated:NO];
         __weak typeof(self) weakSelf = self;
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         _registryObserver = [nc addObserverForName:AIBridgeRegistryDidChangeNotification
@@ -735,12 +742,12 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.leftRail = [self buildLeftRail];
     self.mainColumn = [self buildMainColumn];
 
-    NSView *railSep = [[NSView alloc] initWithFrame:NSZeroRect];
-    railSep.translatesAutoresizingMaskIntoConstraints = NO;
-    railSep.wantsLayer = YES;
-    railSep.layer.backgroundColor = NSColor.separatorColor.CGColor;
+    self.railSeparator = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.railSeparator.translatesAutoresizingMaskIntoConstraints = NO;
+    self.railSeparator.wantsLayer = YES;
+    self.railSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
 
-    for (NSView *v in @[handle, edgeSeparator, self.leftRail, railSep, self.mainColumn]) {
+    for (NSView *v in @[handle, edgeSeparator, self.leftRail, self.railSeparator, self.mainColumn]) {
         [root addSubview:v];
     }
 
@@ -748,7 +755,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         [handle.topAnchor constraintEqualToAnchor:root.topAnchor],
         [handle.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [handle.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [handle.widthAnchor constraintEqualToConstant:6],
+        [handle.widthAnchor constraintEqualToConstant:kRailLeadingInset],
         [edgeSeparator.topAnchor constraintEqualToAnchor:root.topAnchor],
         [edgeSeparator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [edgeSeparator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
@@ -756,17 +763,17 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 
         [self.leftRail.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.leftRail.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        [self.leftRail.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:6],
+        [self.leftRail.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:kRailLeadingInset],
         [self.leftRail.widthAnchor constraintEqualToConstant:kRailWidth],
 
-        [railSep.topAnchor constraintEqualToAnchor:root.topAnchor constant:8],
-        [railSep.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-8],
-        [railSep.leadingAnchor constraintEqualToAnchor:self.leftRail.trailingAnchor],
-        [railSep.widthAnchor constraintEqualToConstant:1],
+        [self.railSeparator.topAnchor constraintEqualToAnchor:root.topAnchor constant:8],
+        [self.railSeparator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-8],
+        [self.railSeparator.leadingAnchor constraintEqualToAnchor:self.leftRail.trailingAnchor],
+        [self.railSeparator.widthAnchor constraintEqualToConstant:1],
 
         [self.mainColumn.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.mainColumn.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        [self.mainColumn.leadingAnchor constraintEqualToAnchor:railSep.trailingAnchor],
+        [self.mainColumn.leadingAnchor constraintEqualToAnchor:self.railSeparator.trailingAnchor],
         [self.mainColumn.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
     ]];
 
@@ -783,6 +790,10 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         rail.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
     }
 
+    self.collapseButton = [self railButtonSymbol:@"sidebar.trailing"
+                                          tooltip:@"折叠面板"
+                                           action:@selector(collapseClicked:)
+                                          enabled:YES];
     self.plusButton = [self railButtonSymbol:@"plus"
                                      tooltip:@"新建会话"
                                       action:@selector(newClicked:)
@@ -817,7 +828,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                                           enabled:YES];
 
     NSStackView *top = [NSStackView stackViewWithViews:@[
-        self.plusButton, self.historyButton, self.skillsButton,
+        self.collapseButton, self.plusButton, self.historyButton, self.skillsButton,
         self.pluginsButton, self.tasksButton, self.displayButton
     ]];
     top.translatesAutoresizingMaskIntoConstraints = NO;
@@ -856,10 +867,13 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.titleLabel.drawsBackground = NO;
     self.titleLabel.delegate = self;
 
-    self.closeBtn = [NSButton buttonWithTitle:@"关闭" target:self action:@selector(closeClicked:)];
-    self.closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    self.closeBtn.bezelStyle = NSBezelStyleRounded;
-    self.closeBtn.controlSize = NSControlSizeSmall;
+    self.closeBtn = [self composerIconButtonSymbol:@"xmark"
+                                          fallback:@"✕"
+                                           tooltip:@"关闭侧栏"
+                                            action:@selector(closeClicked:)];
+    if (@available(macOS 10.14, *)) {
+        self.closeBtn.contentTintColor = NSColor.secondaryLabelColor;
+    }
 
     self.chatPane = [self buildChatPane];
     self.createSessionPane = [self buildCreateSessionPane];
@@ -1343,7 +1357,19 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     return MAX(kSidebarMinWidth, floor(hostW * kSidebarMaxWidthFraction));
 }
 
+- (CGFloat)displayedWidth {
+    return self.collapsed ? kCollapsedSidebarWidth : self.currentWidth;
+}
+
 - (void)applyWidth:(CGFloat)width {
+    if (self.collapsed) {
+        // 折叠态拖宽：视为展开并应用新宽度
+        if (width > kCollapsedSidebarWidth + 24.0) {
+            [self setCollapsed:NO animated:NO];
+        } else {
+            return;
+        }
+    }
     CGFloat next = width;
     if (next < kSidebarMinWidth) next = kSidebarMinWidth;
     CGFloat maxW = [self effectiveMaxWidth];
@@ -1358,16 +1384,82 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 }
 
 - (void)persistWidth {
+    if (self.collapsed) return;
     BrowserAIAssistantPreferences.sharedPreferences.sidebarWidth = self.currentWidth;
+}
+
+- (void)updateCollapseButtonAppearance {
+    BOOL collapsed = self.collapsed;
+    NSString *symbol = collapsed ? @"sidebar.leading" : @"sidebar.trailing";
+    NSString *fallback = collapsed ? @"«" : @"»";
+    NSString *tip = collapsed ? @"展开面板" : @"折叠为工具栏";
+    NSImage *img = [self symbolNamed:symbol];
+    if (!img) {
+        // 旧系统回退到 chevron
+        img = [self symbolNamed:(collapsed ? @"chevron.left" : @"chevron.right")];
+    }
+    if (img) {
+        self.collapseButton.image = img;
+        self.collapseButton.title = @"";
+        self.collapseButton.imagePosition = NSImageOnly;
+    } else {
+        self.collapseButton.image = nil;
+        self.collapseButton.title = fallback;
+        self.collapseButton.imagePosition = NSImageOverlaps;
+    }
+    self.collapseButton.toolTip = tip;
+}
+
+- (void)applyCollapsedLayoutAnimated:(BOOL)animated {
+    BOOL collapsed = self.collapsed;
+    self.mainColumn.hidden = collapsed;
+    self.railSeparator.hidden = collapsed;
+    self.resizeHandle.hidden = collapsed;
+    [self updateCollapseButtonAppearance];
+    if (!self.visible) return;
+    CGFloat target = [self displayedWidth];
+    if (animated) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = 0.18;
+            self.widthConstraint.animator.constant = target;
+        } completionHandler:^{
+            if (!collapsed) [self reloadCitationChips];
+        }];
+    } else {
+        self.widthConstraint.constant = target;
+        if (!collapsed) [self reloadCitationChips];
+    }
+}
+
+- (void)setCollapsed:(BOOL)collapsed animated:(BOOL)animated {
+    if (self.collapsed == collapsed) {
+        [self applyCollapsedLayoutAnimated:NO];
+        return;
+    }
+    self.collapsed = collapsed;
+    BrowserAIAssistantPreferences.sharedPreferences.sidebarCollapsed = collapsed;
+    if (collapsed) {
+        [self.historyPopover performClose:nil];
+    }
+    [self applyCollapsedLayoutAnimated:animated];
+}
+
+- (void)expandIfCollapsed {
+    if (self.collapsed) {
+        [self setCollapsed:NO animated:YES];
+    }
 }
 
 - (void)setVisible:(BOOL)visible animated:(BOOL)animated {
     self.visible = visible;
     self.view.hidden = NO;
     if (visible) {
-        [self applyWidth:self.currentWidth];
+        if (!self.collapsed) {
+            [self applyWidth:self.currentWidth];
+        }
+        [self applyCollapsedLayoutAnimated:NO];
     }
-    CGFloat target = visible ? self.currentWidth : 0;
+    CGFloat target = visible ? [self displayedWidth] : 0;
     if (!visible) {
         [self.historyPopover performClose:nil];
     }
@@ -1377,12 +1469,12 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
             self.widthConstraint.animator.constant = target;
         } completionHandler:^{
             if (!visible) self.view.hidden = YES;
-            else [self reloadCitationChips];
+            else if (!self.collapsed) [self reloadCitationChips];
         }];
     } else {
         self.widthConstraint.constant = target;
         if (!visible) self.view.hidden = YES;
-        else [self reloadCitationChips];
+        else if (!self.collapsed) [self reloadCitationChips];
     }
     if (visible) {
         self.autoConnectAttemptedThisShow = NO;
@@ -1615,6 +1707,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 
 - (void)selectSessionFromHistory:(AIAssistantSession *)session {
     [self.historyPopover performClose:nil];
+    [self expandIfCollapsed];
     AIAssistantSessionStore.sharedStore.currentSessionId = session.sessionId;
     [self showPane:AIAssistantPaneChat];
     [self syncChatFromCurrentSession];
@@ -2021,6 +2114,11 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     [self.delegate aiAssistantSidebarDidRequestClose:self];
 }
 
+- (void)collapseClicked:(id)sender {
+    (void)sender;
+    [self setCollapsed:!self.collapsed animated:YES];
+}
+
 - (void)openBridgeClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
@@ -2043,9 +2141,11 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     }
     [self.historyPanel reload];
     [self applyHistoryPopoverSize:[self.historyPanel preferredPopoverSize]];
+    // 折叠为竖条时贴窗口右缘，历史列表改向左弹出
+    NSRectEdge edge = self.collapsed ? NSRectEdgeMinX : NSRectEdgeMaxX;
     [self.historyPopover showRelativeToRect:self.historyButton.bounds
                                      ofView:self.historyButton
-                              preferredEdge:NSRectEdgeMaxX];
+                              preferredEdge:edge];
     dispatch_async(dispatch_get_main_queue(), ^{
         [self applyHistoryPopoverSize:[self.historyPanel preferredPopoverSize]];
         [self.historyPanel focusSearch];
@@ -2061,6 +2161,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)newClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
+    [self expandIfCollapsed];
     [self showPane:AIAssistantPaneNewSession];
 }
 
@@ -2870,6 +2971,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         [self presentPageRecipe:AIPageContextRecipeIDSummarizePage autoSend:autoSend];
         return;
     }
+    [self expandIfCollapsed];
     NSString *prompt = [BrowserAIAssistantPrompts promptForAction:actionKey
                                                           context:context ?: @""
                                                       pageContext:pageContext];
@@ -3495,6 +3597,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         [self setStatusTip:@"未知配方"];
         return;
     }
+    [self expandIfCollapsed];
     [self showPane:AIAssistantPaneChat];
 
     WKWebView *sourceView = webView ?: [self currentBrowseWebView];
@@ -4131,6 +4234,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 }
 
 - (void)addCitationFromPayload:(NSDictionary *)payload {
+    [self expandIfCollapsed];
     [self showPane:AIAssistantPaneChat];
     NSString *kind = [self stringValueFromPayload:payload key:@"kind"];
     NSString *url = [self stringValueFromPayload:payload key:@"url"];

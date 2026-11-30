@@ -5,6 +5,7 @@ NSNotificationName const BrowserAIAssistantPreferencesDidChangeNotification =
     @"BrowserAIAssistantPreferencesDidChangeNotification";
 
 static NSString * const kWidthKey = @"AIAssistant.sidebarWidth";
+static NSString * const kCollapsedKey = @"AIAssistant.sidebarCollapsed";
 static NSString * const kModelKey = @"AIAssistant.lastModelId";
 static NSString * const kProviderKey = @"AIAssistant.lastProviderId";
 static NSString * const kAutoConnectKey = @"AIAssistant.autoConnect";
@@ -35,6 +36,7 @@ static const CGFloat kMaxWidth = 4000.0;
             w = kDefaultWidth;
         }
         _sidebarWidth = w;
+        _sidebarCollapsed = [ud boolForKey:kCollapsedKey];
         NSString *model = [ud stringForKey:kModelKey];
         _lastModelId = model.length ? model : @"bridge__deepseek";
         NSString *pid = [ud stringForKey:kProviderKey];
@@ -104,6 +106,13 @@ static const CGFloat kMaxWidth = 4000.0;
     }
     _sidebarWidth = w;
     [NSUserDefaults.standardUserDefaults setDouble:w forKey:kWidthKey];
+    [self notify];
+}
+
+- (void)setSidebarCollapsed:(BOOL)sidebarCollapsed {
+    if (_sidebarCollapsed == sidebarCollapsed) return;
+    _sidebarCollapsed = sidebarCollapsed;
+    [NSUserDefaults.standardUserDefaults setBool:sidebarCollapsed forKey:kCollapsedKey];
     [self notify];
 }
 
