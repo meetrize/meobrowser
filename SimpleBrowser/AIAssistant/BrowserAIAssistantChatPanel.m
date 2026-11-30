@@ -1,12 +1,139 @@
 #import "BrowserAIAssistantChatPanel.h"
 #import "AIAssistantSession.h"
+#import "BrowserWindowController.h"
+#import "BrowsingPreferences.h"
 #import "LoginAssistScriptMessageProxy.h"
+#import "MeoContextMenuLocalizer.h"
 #import <WebKit/WebKit.h>
 
 static NSString * const kMeoAIChatHandlerName = @"meoAIChat";
 
+/// AI 对话区 WKWebView：右键「搜索」与网页一致，走浏览器默认搜索引擎。
+@interface MeoAIAssistantChatWebView : WKWebView
+@property (nonatomic, copy, nullable) void (^openURLHandler)(NSURL *url);
+@end
+
+@implementation MeoAIAssistantChatWebView
+
+- (BOOL)meo_isSearchWebMenuItem:(NSMenuItem *)item {
+    NSString *identifier = item.identifier;
+    if ([identifier isEqualToString:@"WKMenuItemIdentifierSearchWeb"]) {
+        return YES;
+    }
+    NSString *title = item.title ?: @"";
+    if (title.length == 0) return NO;
+    NSString *lower = title.lowercaseString;
+    if ([lower containsString:@"search with "] ||
+        [lower hasPrefix:@"search google"] ||
+        [lower hasPrefix:@"search duckduckgo"] ||
+        [lower hasPrefix:@"search bing"] ||
+        [lower hasPrefix:@"search yahoo"] ||
+        [lower hasPrefix:@"search ecosia"] ||
+        [lower hasPrefix:@"search baidu"]) {
+        return YES;
+    }
+    BOOL looksLikeChineseSearch = [title containsString:@"搜索"] &&
+        ([title containsString:@"使用"] || [title hasPrefix:@"用"]);
+    return looksLikeChineseSearch;
+}
+
+- (BOOL)meo_isSystemLookUpOrTranslateMenuItem:(NSMenuItem *)item {
+    if (!item || item.isSeparatorItem) return NO;
+    NSString *identifier = item.identifier ?: @"";
+    if ([identifier isEqualToString:@"WKMenuItemIdentifierLookUp"] ||
+        [identifier isEqualToString:@"WKMenuItemIdentifierTranslate"]) {
+        return YES;
+    }
+    NSString *actionName = item.action ? NSStringFromSelector(item.action) : @"";
+    if ([actionName containsString:@"lookUp"] ||
+        [actionName containsString:@"LookUp"] ||
+        [actionName isEqualToString:@"showDefinitionFromRemoteDictionary:"]) {
+        return YES;
+    }
+    if (actionName.length > 0 &&
+        ([actionName containsString:@"translate"] || [actionName containsString:@"Translate"])) {
+        return YES;
+    }
+    NSString *title = item.title ?: @"";
+    if (title.length == 0) {
+        title = item.attributedTitle.string ?: @"";
+    }
+    if (title.length == 0) return NO;
+    NSString *lower = title.lowercaseString;
+    if ([lower hasPrefix:@"look up"] || [lower hasPrefix:@"lookup"] || [title hasPrefix:@"查询"]) {
+        return YES;
+    }
+    if ([lower hasPrefix:@"translate"] || [title isEqualToString:@"翻译"] ||
+        [title hasPrefix:@"翻译…"] || [title hasPrefix:@"翻译..."]) {
+        return YES;
+    }
+    return NO;
+}
+
+- (void)meo_removeSystemLookUpAndTranslateItemsFromMenu:(NSMenu *)menu {
+    if (!menu) return;
+    NSMutableArray<NSMenuItem *> *toRemove = [NSMutableArray array];
+    for (NSMenuItem *item in menu.itemArray) {
+        if ([self meo_isSystemLookUpOrTranslateMenuItem:item]) {
+            [toRemove addObject:item];
+        }
+    }
+    for (NSMenuItem *item in toRemove) {
+        [menu removeItem:item];
+    }
+    while (menu.numberOfItems > 0 && menu.itemArray.firstObject.isSeparatorItem) {
+        [menu removeItemAtIndex:0];
+    }
+}
+
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+    [super willOpenMenu:menu withEvent:event];
+    if (!menu) return;
+
+    [self meo_removeSystemLookUpAndTranslateItemsFromMenu:menu];
+
+    NSString *engineName = [BrowsingPreferences displayNameForSearchEngineID:[BrowsingPreferences defaultSearchEngineID]];
+    NSString *searchTitle = [NSString stringWithFormat:@"使用「%@」搜索", engineName];
+
+    for (NSMenuItem *item in menu.itemArray) {
+        if ([self meo_isSearchWebMenuItem:item]) {
+            item.title = searchTitle;
+            item.target = self;
+            item.action = @selector(meo_searchSelectionWithDefaultEngine:);
+        }
+    }
+
+    [MeoContextMenuLocalizer localizeMenu:menu];
+}
+
+- (void)meo_searchSelectionWithDefaultEngine:(id)sender {
+    (void)sender;
+    __weak typeof(self) weakSelf = self;
+    [self evaluateJavaScript:
+         @"(function(){try{"
+          "var s=window.getSelection&&window.getSelection();"
+          "return s?String(s.toString()||''):'';"
+          "}catch(e){return '';}})()"
+           completionHandler:^(id result, NSError *error) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || error || ![result isKindOfClass:[NSString class]]) return;
+        NSString *query = [(NSString *)result stringByTrimmingCharactersInSet:
+                           NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (query.length == 0) return;
+        NSURL *url = [BrowsingPreferences searchURLForQuery:query];
+        if (!url) return;
+        if (strongSelf.openURLHandler) {
+            strongSelf.openURLHandler(url);
+        } else {
+            [[NSWorkspace sharedWorkspace] openURL:url];
+        }
+    }];
+}
+
+@end
+
 @interface BrowserAIAssistantChatPanel () <WKNavigationDelegate, WKScriptMessageHandler>
-@property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) MeoAIAssistantChatWebView *webView;
 @property (nonatomic, strong) LoginAssistScriptMessageProxy *scriptProxy;
 @property (nonatomic, assign) BOOL pageReady;
 @property (nonatomic, strong) NSMutableArray<dispatch_block_t> *pending;
@@ -33,7 +160,7 @@ static NSString * const kMeoAIChatHandlerName = @"meoAIChat";
         self.scriptProxy = proxy;
         [cfg.userContentController addScriptMessageHandler:proxy name:kMeoAIChatHandlerName];
 
-        WKWebView *wv = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:cfg];
+        MeoAIAssistantChatWebView *wv = [[MeoAIAssistantChatWebView alloc] initWithFrame:NSZeroRect configuration:cfg];
         wv.translatesAutoresizingMaskIntoConstraints = NO;
         wv.navigationDelegate = self;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
@@ -44,6 +171,10 @@ static NSString * const kMeoAIChatHandlerName = @"meoAIChat";
         if (@available(macOS 10.14, *)) {
             wv.underPageBackgroundColor = NSColor.textBackgroundColor;
         }
+        __weak typeof(self) weakSelf = self;
+        wv.openURLHandler = ^(NSURL *url) {
+            [weakSelf openSearchURLInBrowser:url];
+        };
         [self addSubview:wv];
         [NSLayoutConstraint activateConstraints:@[
             [wv.topAnchor constraintEqualToAnchor:self.topAnchor],
@@ -376,6 +507,17 @@ static NSString * const kMeoAIChatHandlerName = @"meoAIChat";
         NSString *dataURL = [dict[@"dataURL"] isKindOfClass:[NSString class]] ? dict[@"dataURL"] : nil;
         [self openImageDataURL:dataURL];
     }
+}
+
+- (void)openSearchURLInBrowser:(NSURL *)url {
+    if (!url) return;
+    // 与网页右键搜索一致：在当前浏览器窗口新标签打开
+    id wc = self.window.windowController;
+    if ([wc isKindOfClass:[BrowserWindowController class]]) {
+        [(BrowserWindowController *)wc openURLsFromExternalSource:@[ url ]];
+        return;
+    }
+    [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
 - (void)openLocalPath:(NSString *)path {
