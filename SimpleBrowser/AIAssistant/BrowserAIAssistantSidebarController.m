@@ -469,6 +469,8 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, assign) BOOL collapsed;
 @property (nonatomic, strong) NSView *leftRail;
 @property (nonatomic, strong) NSView *railSeparator;
+@property (nonatomic, strong) NSView *topEdgeSeparator;
+@property (nonatomic, strong) NSView *headerBottomSeparator;
 @property (nonatomic, strong) NSView *mainColumn;
 @property (nonatomic, strong) NSView *chatPane;
 @property (nonatomic, strong) NSView *createSessionPane;
@@ -739,6 +741,11 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     edgeSeparator.wantsLayer = YES;
     edgeSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
 
+    self.topEdgeSeparator = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.topEdgeSeparator.translatesAutoresizingMaskIntoConstraints = NO;
+    self.topEdgeSeparator.wantsLayer = YES;
+    self.topEdgeSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
+
     self.leftRail = [self buildLeftRail];
     self.mainColumn = [self buildMainColumn];
 
@@ -747,7 +754,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     self.railSeparator.wantsLayer = YES;
     self.railSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
 
-    for (NSView *v in @[handle, edgeSeparator, self.leftRail, self.railSeparator, self.mainColumn]) {
+    for (NSView *v in @[handle, edgeSeparator, self.leftRail, self.railSeparator, self.mainColumn, self.topEdgeSeparator]) {
         [root addSubview:v];
     }
 
@@ -761,13 +768,19 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         [edgeSeparator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [edgeSeparator.widthAnchor constraintEqualToConstant:1],
 
+        [self.topEdgeSeparator.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [self.topEdgeSeparator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [self.topEdgeSeparator.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [self.topEdgeSeparator.heightAnchor constraintEqualToConstant:1],
+
         [self.leftRail.topAnchor constraintEqualToAnchor:root.topAnchor],
         [self.leftRail.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [self.leftRail.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:kRailLeadingInset],
         [self.leftRail.widthAnchor constraintEqualToConstant:kRailWidth],
 
-        [self.railSeparator.topAnchor constraintEqualToAnchor:root.topAnchor constant:8],
-        [self.railSeparator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-8],
+        // 竖分割线顶满上下，与顶部边线相交
+        [self.railSeparator.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [self.railSeparator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [self.railSeparator.leadingAnchor constraintEqualToAnchor:self.leftRail.trailingAnchor],
         [self.railSeparator.widthAnchor constraintEqualToConstant:1],
 
@@ -857,6 +870,9 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     NSView *col = [[NSView alloc] initWithFrame:NSZeroRect];
     col.translatesAutoresizingMaskIntoConstraints = NO;
 
+    NSView *headerBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    headerBar.translatesAutoresizingMaskIntoConstraints = NO;
+
     self.titleLabel = [NSTextField labelWithString:@"AI 助手"];
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.titleLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
@@ -875,22 +891,41 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         self.closeBtn.contentTintColor = NSColor.secondaryLabelColor;
     }
 
+    self.headerBottomSeparator = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.headerBottomSeparator.translatesAutoresizingMaskIntoConstraints = NO;
+    self.headerBottomSeparator.wantsLayer = YES;
+    self.headerBottomSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
+
+    [headerBar addSubview:self.titleLabel];
+    [headerBar addSubview:self.closeBtn];
+    [headerBar addSubview:self.headerBottomSeparator];
+
     self.chatPane = [self buildChatPane];
     self.createSessionPane = [self buildCreateSessionPane];
 
-    for (NSView *v in @[self.titleLabel, self.closeBtn, self.chatPane, self.createSessionPane]) {
+    for (NSView *v in @[headerBar, self.chatPane, self.createSessionPane]) {
         [col addSubview:v];
     }
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.titleLabel.topAnchor constraintEqualToAnchor:col.topAnchor constant:12],
-        [self.titleLabel.leadingAnchor constraintEqualToAnchor:col.leadingAnchor constant:12],
+        [headerBar.topAnchor constraintEqualToAnchor:col.topAnchor],
+        [headerBar.leadingAnchor constraintEqualToAnchor:col.leadingAnchor],
+        [headerBar.trailingAnchor constraintEqualToAnchor:col.trailingAnchor],
+        [headerBar.heightAnchor constraintEqualToConstant:44],
+
+        [self.titleLabel.leadingAnchor constraintEqualToAnchor:headerBar.leadingAnchor constant:12],
+        [self.titleLabel.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
         [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.closeBtn.leadingAnchor constant:-8],
 
-        [self.closeBtn.centerYAnchor constraintEqualToAnchor:self.titleLabel.centerYAnchor],
-        [self.closeBtn.trailingAnchor constraintEqualToAnchor:col.trailingAnchor constant:-12],
+        [self.closeBtn.centerYAnchor constraintEqualToAnchor:headerBar.centerYAnchor],
+        [self.closeBtn.trailingAnchor constraintEqualToAnchor:headerBar.trailingAnchor constant:-10],
 
-        [self.chatPane.topAnchor constraintEqualToAnchor:self.titleLabel.bottomAnchor constant:8],
+        [self.headerBottomSeparator.leadingAnchor constraintEqualToAnchor:headerBar.leadingAnchor],
+        [self.headerBottomSeparator.trailingAnchor constraintEqualToAnchor:headerBar.trailingAnchor],
+        [self.headerBottomSeparator.bottomAnchor constraintEqualToAnchor:headerBar.bottomAnchor],
+        [self.headerBottomSeparator.heightAnchor constraintEqualToConstant:1],
+
+        [self.chatPane.topAnchor constraintEqualToAnchor:headerBar.bottomAnchor],
         [self.chatPane.leadingAnchor constraintEqualToAnchor:col.leadingAnchor],
         [self.chatPane.trailingAnchor constraintEqualToAnchor:col.trailingAnchor],
         [self.chatPane.bottomAnchor constraintEqualToAnchor:col.bottomAnchor],
