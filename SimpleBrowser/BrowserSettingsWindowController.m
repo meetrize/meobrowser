@@ -12,6 +12,8 @@
 #import "BrowserTransparentModePreferences.h"
 #import "BrowserAutoScrollPreferences.h"
 #import "BrowserTranslationPreferences.h"
+#import "BrowserAIAssistantPreferences.h"
+#import "MeoSkillMarketCatalog.h"
 #import "AppDelegate.h"
 #import "BrowserWindowController.h"
 #import "ServerSyncSettings.h"
@@ -27,6 +29,7 @@ NSString * const BrowserSettingsTabSync = @"sync";
 NSString * const BrowserSettingsTabKeyboard = @"keyboard";
 NSString * const BrowserSettingsTabPrivacy = @"privacy";
 NSString * const BrowserSettingsTabDeveloper = @"developer";
+NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 
 @interface BrowserSettingsWindowController () <NSTabViewDelegate>
 @property (nonatomic, strong) NSTabView *tabView;
@@ -102,6 +105,16 @@ NSString * const BrowserSettingsTabDeveloper = @"developer";
 @property (nonatomic, strong) NSTextField *serverLastSyncLabel;
 @property (nonatomic, strong) NSButton *serverSyncNowButton;
 @property (nonatomic, strong) NSTextField *serverHintLabel;
+
+@property (nonatomic, strong) NSButton *skillsMarketNetworkCheckbox;
+@property (nonatomic, strong) NSPopUpButton *skillsMarketSourcePopUp;
+@property (nonatomic, strong) SBTextField *skillsMarketSkillBaseURLField;
+@property (nonatomic, strong) SBSecureTextField *skillsMarketSkillBaseTokenField;
+@property (nonatomic, strong) NSGridView *skillsMarketGrid;
+@property (nonatomic, strong) NSTextField *skillsMarketHintLabel;
+@property (nonatomic, strong) NSButton *skillsMarketOpenSkillHubButton;
+@property (nonatomic, strong) NSButton *skillsMarketTestButton;
+@property (nonatomic, strong) NSTextField *skillsMarketStatusLabel;
 @end
 
 @implementation BrowserSettingsWindowController
@@ -679,6 +692,78 @@ NSString * const BrowserSettingsTabDeveloper = @"developer";
                 views:@[self.allowWebInspectionCheckbox, self.developerHintLabel]
             toTabView:self.tabView
            widthViews:@[self.developerHintLabel]];
+
+    // —— AI 助手 / 技能市场 ——
+    NSTextField *skillsCaption = [self makeCaption:@"技能市场"];
+    self.skillsMarketNetworkCheckbox = [NSButton checkboxWithTitle:@"允许联网访问市场源"
+                                                            target:self
+                                                            action:@selector(skillsMarketNetworkChanged:)];
+    self.skillsMarketSourcePopUp = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.skillsMarketSourcePopUp.translatesAutoresizingMaskIntoConstraints = NO;
+    self.skillsMarketSourcePopUp.target = self;
+    self.skillsMarketSourcePopUp.action = @selector(skillsMarketSourceChanged:);
+    [self.skillsMarketSourcePopUp addItemWithTitle:@"Meo 精选（内置 / 开源索引）"];
+    self.skillsMarketSourcePopUp.lastItem.representedObject = @"curated";
+    [self.skillsMarketSourcePopUp addItemWithTitle:@"Skill Base / 自建源"];
+    self.skillsMarketSourcePopUp.lastItem.representedObject = @"skillbase";
+    [self.skillsMarketSourcePopUp.widthAnchor constraintGreaterThanOrEqualToConstant:260].active = YES;
+
+    self.skillsMarketSkillBaseURLField = [SBTextField standardField];
+    self.skillsMarketSkillBaseURLField.placeholderString = @"http://localhost:8000";
+    self.skillsMarketSkillBaseURLField.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.skillsMarketSkillBaseURLField.widthAnchor constraintGreaterThanOrEqualToConstant:260].active = YES;
+
+    self.skillsMarketSkillBaseTokenField = [SBSecureTextField standardField];
+    self.skillsMarketSkillBaseTokenField.placeholderString = @"可选 PAT；公开源留空";
+    self.skillsMarketSkillBaseTokenField.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.skillsMarketSkillBaseTokenField.widthAnchor constraintGreaterThanOrEqualToConstant:260].active = YES;
+
+    self.skillsMarketGrid = [NSGridView gridViewWithViews:@[
+        @[[NSTextField labelWithString:@"当前源"], self.skillsMarketSourcePopUp],
+        @[[NSTextField labelWithString:@"源地址"], self.skillsMarketSkillBaseURLField],
+        @[[NSTextField labelWithString:@"Token"], self.skillsMarketSkillBaseTokenField],
+    ]];
+    self.skillsMarketGrid.columnSpacing = 12;
+    self.skillsMarketGrid.rowSpacing = 8;
+    [self.skillsMarketGrid columnAtIndex:1].xPlacement = NSGridCellPlacementFill;
+
+    self.skillsMarketTestButton = [NSButton buttonWithTitle:@"测试连接"
+                                                     target:self
+                                                     action:@selector(skillsMarketTestClicked:)];
+    self.skillsMarketTestButton.bezelStyle = NSBezelStyleRounded;
+    self.skillsMarketOpenSkillHubButton = [NSButton buttonWithTitle:@"打开 skillhub.cn 发现页…"
+                                                             target:self
+                                                             action:@selector(skillsMarketOpenSkillHubClicked:)];
+    self.skillsMarketOpenSkillHubButton.bezelStyle = NSBezelStyleRounded;
+    NSStackView *skillsActionRow = [NSStackView stackViewWithViews:@[
+        self.skillsMarketTestButton, self.skillsMarketOpenSkillHubButton
+    ]];
+    skillsActionRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    skillsActionRow.spacing = 12;
+
+    self.skillsMarketStatusLabel = [NSTextField labelWithString:@""];
+    self.skillsMarketStatusLabel.font = [NSFont systemFontOfSize:12];
+    self.skillsMarketStatusLabel.textColor = NSColor.secondaryLabelColor;
+    self.skillsMarketStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+    self.skillsMarketHintLabel = [self makeHint:
+        @"默认使用随包「Meo 精选」，不访问闭源平台。团队可切换到自建 Skill Base / SkillHub（ginuim/skill-base 兼容 /api/v1）。"
+        @"skillhub.cn 仅作网页发现入口，安装仍走 Meo 校验管道。"];
+
+    [self addTabNamed:@"AI 助手"
+           identifier:BrowserSettingsTabAIAssistant
+                views:@[
+                    skillsCaption,
+                    self.skillsMarketNetworkCheckbox,
+                    self.skillsMarketGrid,
+                    skillsActionRow,
+                    self.skillsMarketStatusLabel,
+                    self.skillsMarketHintLabel,
+                ]
+            toTabView:self.tabView
+           widthViews:@[self.skillsMarketHintLabel, self.skillsMarketStatusLabel]];
+
+    [self refreshSkillsMarketUI];
 
     NSView *contentView = self.window.contentView;
     [contentView addSubview:self.tabView];
@@ -1369,10 +1454,89 @@ NSString * const BrowserSettingsTabDeveloper = @"developer";
 
 - (void)translationFieldDidEndEditing:(NSNotification *)note {
     id obj = note.object;
-    if (obj != self.translationAPIBaseURLField && obj != self.translationAPITokenField) {
+    if (obj == self.translationAPIBaseURLField || obj == self.translationAPITokenField) {
+        [self persistTranslationFields];
         return;
     }
-    [self persistTranslationFields];
+    if (obj == self.skillsMarketSkillBaseURLField || obj == self.skillsMarketSkillBaseTokenField) {
+        [self persistSkillsMarketFields];
+    }
+}
+
+- (void)refreshSkillsMarketUI {
+    if (!self.skillsMarketNetworkCheckbox) return;
+    BrowserAIAssistantPreferences *prefs = BrowserAIAssistantPreferences.sharedPreferences;
+    self.skillsMarketNetworkCheckbox.state = prefs.skillsMarketNetworkEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+
+    NSString *src = prefs.skillsMarketSourceId ?: @"curated";
+    for (NSMenuItem *item in self.skillsMarketSourcePopUp.itemArray) {
+        if ([item.representedObject isEqual:src]) {
+            [self.skillsMarketSourcePopUp selectItem:item];
+            break;
+        }
+    }
+    BOOL skillBase = [src isEqualToString:@"skillbase"];
+    self.skillsMarketSkillBaseURLField.enabled = skillBase;
+    self.skillsMarketSkillBaseTokenField.enabled = skillBase;
+    self.skillsMarketTestButton.enabled = skillBase;
+    if (self.skillsMarketSkillBaseURLField.currentEditor == nil) {
+        self.skillsMarketSkillBaseURLField.stringValue = prefs.skillsMarketSkillBaseURL ?: @"";
+    }
+    if (self.skillsMarketSkillBaseTokenField.currentEditor == nil) {
+        self.skillsMarketSkillBaseTokenField.stringValue = prefs.skillsMarketSkillBaseToken ?: @"";
+    }
+    NSString *active = MeoSkillMarketCatalog.sharedCatalog.activeSourceDisplayName ?: @"";
+    if (self.skillsMarketStatusLabel.stringValue.length == 0 ||
+        [self.skillsMarketStatusLabel.stringValue hasPrefix:@"当前生效"]) {
+        self.skillsMarketStatusLabel.stringValue = [NSString stringWithFormat:@"当前生效：%@", active];
+    }
+}
+
+- (void)persistSkillsMarketFields {
+    BrowserAIAssistantPreferences *prefs = BrowserAIAssistantPreferences.sharedPreferences;
+    prefs.skillsMarketSkillBaseURL = self.skillsMarketSkillBaseURLField.stringValue ?: @"";
+    prefs.skillsMarketSkillBaseToken = self.skillsMarketSkillBaseTokenField.stringValue ?: @"";
+    [self refreshSkillsMarketUI];
+}
+
+- (void)skillsMarketNetworkChanged:(id)sender {
+    (void)sender;
+    BrowserAIAssistantPreferences.sharedPreferences.skillsMarketNetworkEnabled =
+        self.skillsMarketNetworkCheckbox.state == NSControlStateValueOn;
+    MeoSkillMarketCatalog.sharedCatalog.networkEnabled =
+        BrowserAIAssistantPreferences.sharedPreferences.skillsMarketNetworkEnabled;
+    [self refreshSkillsMarketUI];
+}
+
+- (void)skillsMarketSourceChanged:(id)sender {
+    (void)sender;
+    NSString *src = self.skillsMarketSourcePopUp.selectedItem.representedObject;
+    if (![src isKindOfClass:[NSString class]]) src = @"curated";
+    [self persistSkillsMarketFields];
+    BrowserAIAssistantPreferences.sharedPreferences.skillsMarketSourceId = src;
+    [self refreshSkillsMarketUI];
+}
+
+- (void)skillsMarketTestClicked:(id)sender {
+    (void)sender;
+    [self persistSkillsMarketFields];
+    self.skillsMarketStatusLabel.stringValue = @"正在测试…";
+    __weak typeof(self) weakSelf = self;
+    [MeoSkillMarketCatalog.sharedCatalog refreshActiveSourceWithCompletion:^(NSError *error) {
+        if (error) {
+            weakSelf.skillsMarketStatusLabel.stringValue =
+                [NSString stringWithFormat:@"连接失败：%@", error.localizedDescription ?: @"未知错误"];
+        } else {
+            weakSelf.skillsMarketStatusLabel.stringValue =
+                [NSString stringWithFormat:@"连接成功 · %@", MeoSkillMarketCatalog.sharedCatalog.activeSourceDisplayName];
+        }
+    }];
+}
+
+- (void)skillsMarketOpenSkillHubClicked:(id)sender {
+    (void)sender;
+    NSURL *url = [NSURL URLWithString:@"https://www.skillhub.cn/"];
+    if (url) [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
 - (void)refreshTransparentModeColorUI {

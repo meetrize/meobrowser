@@ -7,6 +7,7 @@ FOUNDATION_EXPORT NSString * const BrowserSettingsTabSync;
 FOUNDATION_EXPORT NSString * const BrowserSettingsTabKeyboard;
 FOUNDATION_EXPORT NSString * const BrowserSettingsTabPrivacy;
 FOUNDATION_EXPORT NSString * const BrowserSettingsTabDeveloper;
+FOUNDATION_EXPORT NSString * const BrowserSettingsTabAIAssistant;
 
 @interface BrowserSettingsWindowController : NSWindowController
 

@@ -7,6 +7,9 @@
 #import "AIAssistantSessionStore.h"
 #import "AIAssistantCitation.h"
 #import "AIAssistantHistoryPanel.h"
+#import "BrowserAIAssistantSkillsPanel.h"
+#import "MeoSkill.h"
+#import "MeoSkillStore.h"
 #import "AIBridgeRegistry.h"
 #import "AIBridgeService.h"
 #import "AIPageContextCapturer.h"
@@ -540,12 +543,16 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, strong) NSButton *attachButton;
 @property (nonatomic, strong) NSButton *sendButton;
 @property (nonatomic, copy, nullable) NSString *pendingSystemHint;
+/// 运行 Skill 时叠到 Recipe systemHint 后的 references 片段
+@property (nonatomic, copy, nullable) NSString *pendingSkillReferencesSuffix;
 
 @property (nonatomic, strong) NSStackView *providerStack;
 @property (nonatomic, copy, nullable) NSString *pendingProviderId;
 
 @property (nonatomic, strong, nullable) NSPopover *historyPopover;
 @property (nonatomic, strong, nullable) AIAssistantHistoryPanel *historyPanel;
+@property (nonatomic, strong, nullable) NSPopover *skillsPopover;
+@property (nonatomic, strong, nullable) BrowserAIAssistantSkillsPanel *skillsPanel;
 
 @property (nonatomic, assign) BOOL inFlight;
 @property (nonatomic, copy, nullable) NSString *inFlightSessionId;
@@ -561,6 +568,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, strong, nullable) id serviceObserver;
 @property (nonatomic, strong, nullable) id storeObserver;
 @property (nonatomic, strong, nullable) id recipeStoreObserver;
+@property (nonatomic, strong, nullable) id skillStoreObserver;
 @end
 
 @implementation BrowserAIAssistantSidebarController
@@ -607,6 +615,12 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                                             usingBlock:^(__unused NSNotification *n) {
             [weakSelf rebuildRecipeButtons];
         }];
+        _skillStoreObserver = [nc addObserverForName:MeoSkillStoreDidChangeNotification
+                                               object:nil
+                                                queue:NSOperationQueue.mainQueue
+                                           usingBlock:^(__unused NSNotification *n) {
+            [weakSelf rebuildRecipeButtons];
+        }];
         [self refreshConnectionState];
     }
     return self;
@@ -619,6 +633,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     if (self.serviceObserver) [nc removeObserver:self.serviceObserver];
     if (self.storeObserver) [nc removeObserver:self.storeObserver];
     if (self.recipeStoreObserver) [nc removeObserver:self.recipeStoreObserver];
+    if (self.skillStoreObserver) [nc removeObserver:self.skillStoreObserver];
 }
 
 #pragma mark - Symbols / rail buttons
@@ -832,8 +847,8 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                                           action:@selector(historyClicked:)
                                          enabled:YES];
     self.skillsButton = [self railButtonSymbol:@"wand.and.stars"
-                                        tooltip:@"技能（即将推出）"
-                                         action:@selector(placeholderClicked:)
+                                        tooltip:@"技能"
+                                         action:@selector(skillsClicked:)
                                         enabled:YES];
     self.pluginsButton = [self railButtonSymbol:@"puzzlepiece.extension"
                                          tooltip:@"插件（即将推出）"
@@ -1528,6 +1543,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     BrowserAIAssistantPreferences.sharedPreferences.sidebarCollapsed = collapsed;
     if (collapsed) {
         [self.historyPopover performClose:nil];
+        [self.skillsPopover performClose:nil];
     }
     [self applyCollapsedLayoutAnimated:animated];
 }
@@ -1550,6 +1566,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     CGFloat target = visible ? [self displayedWidth] : 0;
     if (!visible) {
         [self.historyPopover performClose:nil];
+        [self.skillsPopover performClose:nil];
     }
     if (animated) {
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
@@ -2199,6 +2216,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)closeClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
+    [self.skillsPopover performClose:nil];
     [self.delegate aiAssistantSidebarDidRequestClose:self];
 }
 
@@ -2210,6 +2228,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)openBridgeClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
+    [self.skillsPopover performClose:nil];
     [self.delegate aiAssistantSidebarDidRequestOpenBridge:self];
 }
 
@@ -2220,8 +2239,123 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     [self setStatusTip:tip];
 }
 
+- (void)applySkillsPopoverSize:(NSSize)size {
+    if (!self.skillsPopover) return;
+    self.skillsPopover.contentSize = size;
+    self.skillsPopover.contentViewController.preferredContentSize = size;
+}
+
+- (void)ensureSkillsPopover {
+    if (self.skillsPopover) return;
+    (void)MeoSkillStore.sharedStore; // 确保内置技能已落盘
+    BrowserAIAssistantSkillsPanel *panel =
+        [[BrowserAIAssistantSkillsPanel alloc] initWithFrame:NSMakeRect(0, 0, 340, 160)];
+    __weak typeof(self) weakSelf = self;
+    panel.onRunSkill = ^(MeoSkill *skill) {
+        [weakSelf runSkill:skill];
+    };
+    panel.onPreferredSizeChanged = ^(NSSize size) {
+        [weakSelf applySkillsPopoverSize:size];
+    };
+    self.skillsPanel = panel;
+    [panel reload];
+
+    NSViewController *vc = [[NSViewController alloc] init];
+    vc.view = panel;
+    vc.preferredContentSize = [panel preferredPopoverSize];
+
+    NSPopover *pop = [[NSPopover alloc] init];
+    pop.contentViewController = vc;
+    pop.behavior = NSPopoverBehaviorTransient;
+    pop.delegate = self;
+    pop.contentSize = [panel preferredPopoverSize];
+    self.skillsPopover = pop;
+}
+
+- (void)skillsClicked:(id)sender {
+    (void)sender;
+    [self.historyPopover performClose:nil];
+    [self ensureSkillsPopover];
+    if (self.skillsPopover.shown) {
+        [self.skillsPopover performClose:nil];
+        return;
+    }
+    [self refreshSkillsRecommendationContext];
+    [self.skillsPanel reload];
+    [self applySkillsPopoverSize:[self.skillsPanel preferredPopoverSize]];
+    NSRectEdge edge = self.collapsed ? NSRectEdgeMinX : NSRectEdgeMaxX;
+    [self.skillsPopover showRelativeToRect:self.skillsButton.bounds
+                                    ofView:self.skillsButton
+                             preferredEdge:edge];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applySkillsPopoverSize:[self.skillsPanel preferredPopoverSize]];
+    });
+}
+
+- (void)refreshSkillsRecommendationContext {
+    if (!self.skillsPanel) return;
+    WKWebView *web = [self currentBrowseWebView];
+    self.skillsPanel.recommendationPageURL = web.URL.absoluteString;
+    NSString *sel = nil;
+    for (AIAssistantCitation *c in self.citations) {
+        if (c.kind == AIAssistantCitationKindText && c.body.length) {
+            sel = c.body;
+            break;
+        }
+    }
+    self.skillsPanel.recommendationSelectedText = sel;
+}
+
+- (void)runSkill:(MeoSkill *)skill {
+    if (!skill) return;
+    [self.skillsPopover performClose:nil];
+    [self.historyPopover performClose:nil];
+    [self expandIfCollapsed];
+    [MeoSkillStore.sharedStore touchLastUsedForSkillId:skill.skillId];
+
+    NSString *refs = [MeoSkillStore.sharedStore referencesMarkdownForSkillId:skill.skillId maxChars:8000];
+    self.pendingSkillReferencesSuffix = refs.length ? refs : nil;
+
+    if (skill.recipeId.length) {
+        AIPageContextRecipe *r = [[AIPageContextRecipeStore sharedStore] recipeWithId:skill.recipeId];
+        BOOL autoSend = r ? r.autoSend : skill.autoSend;
+        [self presentPageRecipe:skill.recipeId autoSend:autoSend];
+        [self setStatusTip:[NSString stringWithFormat:@"已应用技能「%@」%@",
+                            skill.title ?: skill.skillId,
+                            refs.length ? @"（含 references）" : @""]];
+        return;
+    }
+
+    // 纯 SKILL.md：正文 + 可选 references 作 systemHint
+    self.pendingSkillReferencesSuffix = nil;
+    [self showPane:AIAssistantPaneChat];
+    NSMutableString *hint = [NSMutableString string];
+    if (skill.body.length) [hint appendString:skill.body];
+    if (refs.length) [hint appendString:refs];
+    self.pendingSystemHint = hint.length ? hint : nil;
+    NSString *prompt = skill.userPrompt.length
+        ? skill.userPrompt
+        : @"请按技能说明，结合当前引用处理。";
+    self.inputView.string = prompt;
+    [self reloadUI];
+    if (skill.autoSend) {
+        AIAssistantSession *s = [self currentSession];
+        if (s.connection == AIAssistantSessionConnectionReady && s.modelId.length) {
+            [self sendPrompt:prompt clearInput:YES];
+        } else {
+            [self queuePendingAutoSend:prompt clearInput:YES];
+            [self setStatusTip:@"已应用技能，连接就绪后自动发送"];
+        }
+    } else {
+        [self setStatusTip:[NSString stringWithFormat:@"已应用技能「%@」%@，可编辑后发送",
+                            skill.title ?: skill.skillId,
+                            refs.length ? @"（含 references）" : @""]];
+    }
+}
+
 - (void)historyClicked:(id)sender {
     (void)sender;
+    [self.skillsPopover performClose:nil];
     [self ensureHistoryPopover];
     if (self.historyPopover.shown) {
         [self.historyPopover performClose:nil];
@@ -2249,6 +2383,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)newClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
+    [self.skillsPopover performClose:nil];
     [self expandIfCollapsed];
     [self showPane:AIAssistantPaneNewSession];
 }
@@ -3096,8 +3231,31 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)rebuildRecipeButtons {
     if (!self.recipeButtonStack) return;
     NSMutableArray<NSButton *> *btns = [NSMutableArray array];
+    NSMutableSet *seenRecipeIds = [NSMutableSet set];
+    NSMutableSet *seenSkillIds = [NSMutableSet set];
+
+    // 星标且启用的 Skill → 侧栏快捷行（优先，与面板「常用」一致）
+    for (MeoSkill *skill in MeoSkillStore.sharedStore.starredEnabledSkills) {
+        if (!skill.skillId.length) continue;
+        if ([seenSkillIds containsObject:skill.skillId]) continue;
+        if (skill.recipeId.length && [seenRecipeIds containsObject:skill.recipeId]) continue;
+
+        NSButton *b = [NSButton buttonWithTitle:skill.title ?: skill.skillId
+                                         target:self
+                                         action:@selector(skillShortcutClicked:)];
+        b.bezelStyle = NSBezelStyleRounded;
+        b.controlSize = NSControlSizeSmall;
+        b.identifier = skill.skillId;
+        b.toolTip = skill.skillDescription.length ? skill.skillDescription : skill.title;
+        [btns addObject:b];
+        [seenSkillIds addObject:skill.skillId];
+        if (skill.recipeId.length) [seenRecipeIds addObject:skill.recipeId];
+    }
+
+    // Recipe 自带 showInSidebar，且尚未被星标 Skill 覆盖
     for (AIPageContextRecipe *r in [[AIPageContextRecipeStore sharedStore] allRecipesSorted]) {
         if (!r.showInSidebar) continue;
+        if (r.recipeId.length && [seenRecipeIds containsObject:r.recipeId]) continue;
         NSButton *b = [NSButton buttonWithTitle:r.title ?: r.recipeId
                                          target:self
                                          action:@selector(recipeShortcutClicked:)];
@@ -3109,8 +3267,17 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                    stringByAppendingString:r.systemHint.length > 80 ? @"…" : @""]
             : r.title;
         [btns addObject:b];
+        if (r.recipeId.length) [seenRecipeIds addObject:r.recipeId];
     }
     self.recipeButtonStack.buttons = btns;
+}
+
+- (void)skillShortcutClicked:(NSButton *)sender {
+    NSString *sid = sender.identifier;
+    if (!sid.length) return;
+    MeoSkill *skill = [MeoSkillStore.sharedStore loadFullSkillWithId:sid];
+    if (!skill || !skill.enabled) return;
+    [self runSkill:skill];
 }
 
 - (void)recipeShortcutClicked:(NSButton *)sender {
@@ -3842,7 +4009,12 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     [self reloadCitationChips];
     [self refreshPageContextTray];
 
-    self.pendingSystemHint = recipe.systemHint;
+    NSString *hint = recipe.systemHint ?: @"";
+    if (self.pendingSkillReferencesSuffix.length) {
+        hint = [hint stringByAppendingString:self.pendingSkillReferencesSuffix];
+        self.pendingSkillReferencesSuffix = nil;
+    }
+    self.pendingSystemHint = hint.length ? hint : nil;
     NSString *prompt = recipe.userPrompt ?: @"";
     if ([recipe.recipeId isEqualToString:AIPageContextRecipeIDRegexExtract] &&
         self.pendingRegexPatternOverride.length) {

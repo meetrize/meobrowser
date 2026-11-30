@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "providerId": "github-curated",
+  "displayName": "Meo 精选",
+  "remoteIndexURL": "",
+  "skills": [
+    {
+      "id": "wechat-mp-outline",
+      "title": "公众号提纲",
+      "description": "根据当前网页或用户主题，产出微信公众号文章提纲与标题备选，语气适合中文读者。",
+      "version": "1.0.0",
+      "license": "MIT",
+      "locale": "zh-Hans",
+      "source": "meo-curated",
+      "author": "MeoBrowser",
+      "tags": ["写作", "公众号", "中文"],
+      "skillMarkdown": "---\nname: wechat-mp-outline\ndescription: 根据当前网页或用户主题，产出微信公众号文章提纲与标题备选。\nlicense: MIT\nmetadata:\n  meo.version: \"1.0.0\"\n  meo.locale: \"zh-Hans\"\n  meo.source: \"meo-curated\"\n  meo.autoAttach: \"meta,article\"\n  meo.autoSend: \"false\"\n  meo.userPrompt: \"请基于引用内容或主题，生成公众号提纲：\"\n---\n\n# 公众号提纲\n\n你是中文内容编辑。依据用户提供的页面引用与指令，产出可直接开写的公众号提纲。\n\n## 输出要求\n\n1. **标题备选**：给出 3 个标题，标注风格（信息型 / 观点型 / 故事型）。\n2. **导语**：约 80～120 字，抓住读者停留动机。\n3. **正文提纲**：3～6 个小节，每节一行要点 + 建议论据来源（页内/需补充）。\n4. **结尾 CTA**：一句行动号召（关注、收藏、讨论），不夸张承诺。\n\n不要编造页内没有的数据；缺信息时明确标「待核实」。\n"
+    },
+    {
+      "id": "xhs-caption",
+      "title": "小红书文案",
+      "description": "把当前页要点改写成小红书风格种草文案：钩子开头、分段 emoji、话题标签。",
+      "version": "1.0.0",
+      "license": "MIT",
+      "locale": "zh-Hans",
+      "source": "meo-curated",
+      "author": "MeoBrowser",
+      "tags": ["写作", "小红书", "种草"],
+      "skillMarkdown": "---\nname: xhs-caption\ndescription: 把当前页要点改写成小红书风格种草文案。\nlicense: MIT\nmetadata:\n  meo.version: \"1.0.0\"\n  meo.locale: \"zh-Hans\"\n  meo.source: \"meo-curated\"\n  meo.autoAttach: \"meta,article\"\n  meo.autoSend: \"false\"\n  meo.userPrompt: \"请改写成小红书文案：\"\n---\n\n# 小红书文案\n\n你熟悉小红书种草表达。只依据引用内容改写，不虚构体验与测评分数。\n\n## 输出结构\n\n1. **钩子标题**：一行，口语、可带 1～2 个 emoji。\n2. **正文**：短段落，适当 emoji；突出痛点→发现→要点；控制在 300 字内。\n3. **标签**：5～8 个相关话题（#标签 形式）。\n\n语气真诚，避免绝对化承诺与医疗/投资保证。\n"
+    },
+    {
+      "id": "meeting-notes-digest",
+      "title": "会议纪要提炼",
+      "description": "从长文或会议记录页提炼决议、待办、风险与未决问题，便于转发同事。",
+      "version": "1.0.0",
+      "license": "MIT",
+      "locale": "zh-Hans",
+      "source": "meo-curated",
+      "author": "MeoBrowser",
+      "tags": ["办公", "纪要", "待办"],
+      "skillMarkdown": "---\nname: meeting-notes-digest\ndescription: 从长文或会议记录页提炼决议、待办与未决问题。\nlicense: MIT\nmetadata:\n  meo.version: \"1.0.0\"\n  meo.locale: \"zh-Hans\"\n  meo.source: \"meo-curated\"\n  meo.autoAttach: \"meta,article\"\n  meo.autoSend: \"true\"\n---\n\n# 会议纪要提炼\n\n你是项目助理。只根据引用内容整理，不臆造参会人或截止日期。\n\n## 输出\n\n- **决议**：已拍板事项（条目）\n- **待办**：事项 / 负责人（若文中有）/ 期限（若有）\n- **风险与依赖**\n- **未决问题**：需下次确认的点\n\n信息不足处写「文中未提及」。\n"
+    },
+    {
+      "id": "page-claim-check",
+      "title": "论点核对清单",
+      "description": "列出页面核心主张、支撑证据强弱与需交叉验证的点，适合读研报/长文时快速质检。",
+      "version": "1.0.0",
+      "license": "MIT",
+      "locale": "zh-Hans",
+      "source": "meo-curated",
+      "author": "MeoBrowser",
+      "tags": ["阅读", "质检", "投研"],
+      "skillMarkdown": "---\nname: page-claim-check\ndescription: 列出页面核心主张、证据强弱与需交叉验证的点。\nlicense: MIT\nmetadata:\n  meo.version: \"1.0.0\"\n  meo.locale: \"zh-Hans\"\n  meo.source: \"meo-curated\"\n  meo.autoAttach: \"meta,article\"\n  meo.autoSend: \"true\"\n---\n\n# 论点核对清单\n\n你是严谨的阅读助手。只使用页面引用，不做投资建议。\n\n## 输出表格或分条\n\n对每个核心主张给出：\n1. 主张摘要\n2. 文中证据（引用要点）\n3. 证据强度：强 / 中 / 弱 / 缺失\n4. 建议交叉验证什么\n\n最后给「总评」：哪些结论可暂信，哪些需外部来源。\n"
+    }
+  ]
+}

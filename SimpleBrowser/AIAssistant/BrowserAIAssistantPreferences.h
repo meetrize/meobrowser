@@ -31,6 +31,16 @@ FOUNDATION_EXPORT NSNotificationName const BrowserAIAssistantPreferencesDidChang
 - (BOOL)pageContextAllowsHTML;
 - (BOOL)pageContextAllowsScriptResources;
 
+/// 技能市场是否允许联网拉取索引 / downloadURL（默认开启；关则仅用内嵌离线副本）
+@property (nonatomic, assign) BOOL skillsMarketNetworkEnabled;
+
+/// 市场源：`curated`（Meo 精选，默认）或 `skillbase`（自建 Skill Base）
+@property (nonatomic, copy) NSString *skillsMarketSourceId;
+/// Skill Base / 自建源根地址，如 http://localhost:8000（不含 /api/v1）
+@property (nonatomic, copy) NSString *skillsMarketSkillBaseURL;
+/// 私有源 PAT（Bearer）；公开源可留空
+@property (nonatomic, copy) NSString *skillsMarketSkillBaseToken;
+
 @end
 
 NS_ASSUME_NONNULL_END

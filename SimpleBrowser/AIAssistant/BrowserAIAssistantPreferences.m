@@ -11,6 +11,10 @@ static NSString * const kProviderKey = @"AIAssistant.lastProviderId";
 static NSString * const kAutoConnectKey = @"AIAssistant.autoConnect";
 static NSString * const kPageContextAutoRecaptureKey = @"AIAssistant.pageContextAutoRecapture";
 static NSString * const kPrivacyKey = @"AIAssistant.pageContextPrivacyMode";
+static NSString * const kSkillsMarketNetworkKey = @"AIAssistant.skillsMarketNetworkEnabled";
+static NSString * const kSkillsMarketSourceKey = @"AIAssistant.skillsMarketSourceId";
+static NSString * const kSkillsMarketSkillBaseURLKey = @"AIAssistant.skillsMarketSkillBaseURL";
+static NSString * const kSkillsMarketSkillBaseTokenKey = @"AIAssistant.skillsMarketSkillBaseToken";
 static const CGFloat kDefaultWidth = 380.0;
 static const CGFloat kMinWidth = 300.0;
 /// 仅作持久化硬顶；运行时侧栏还会按窗口宽度 80% 再裁
@@ -55,8 +59,49 @@ static const CGFloat kMaxWidth = 4000.0;
             priv = @"standard";
         }
         _pageContextPrivacyMode = priv;
+        if ([ud objectForKey:kSkillsMarketNetworkKey] == nil) {
+            _skillsMarketNetworkEnabled = YES;
+        } else {
+            _skillsMarketNetworkEnabled = [ud boolForKey:kSkillsMarketNetworkKey];
+        }
+        NSString *src = [ud stringForKey:kSkillsMarketSourceKey];
+        if (![src isEqualToString:@"skillbase"]) src = @"curated";
+        _skillsMarketSourceId = src;
+        _skillsMarketSkillBaseURL = [ud stringForKey:kSkillsMarketSkillBaseURLKey] ?: @"";
+        _skillsMarketSkillBaseToken = [ud stringForKey:kSkillsMarketSkillBaseTokenKey] ?: @"";
     }
     return self;
+}
+
+- (void)setSkillsMarketNetworkEnabled:(BOOL)skillsMarketNetworkEnabled {
+    if (_skillsMarketNetworkEnabled == skillsMarketNetworkEnabled) return;
+    _skillsMarketNetworkEnabled = skillsMarketNetworkEnabled;
+    [NSUserDefaults.standardUserDefaults setBool:skillsMarketNetworkEnabled forKey:kSkillsMarketNetworkKey];
+    [self notify];
+}
+
+- (void)setSkillsMarketSourceId:(NSString *)skillsMarketSourceId {
+    NSString *s = [skillsMarketSourceId isEqualToString:@"skillbase"] ? @"skillbase" : @"curated";
+    if ([_skillsMarketSourceId isEqualToString:s]) return;
+    _skillsMarketSourceId = [s copy];
+    [NSUserDefaults.standardUserDefaults setObject:_skillsMarketSourceId forKey:kSkillsMarketSourceKey];
+    [self notify];
+}
+
+- (void)setSkillsMarketSkillBaseURL:(NSString *)skillsMarketSkillBaseURL {
+    NSString *u = skillsMarketSkillBaseURL ?: @"";
+    if ([_skillsMarketSkillBaseURL isEqualToString:u]) return;
+    _skillsMarketSkillBaseURL = [u copy];
+    [NSUserDefaults.standardUserDefaults setObject:_skillsMarketSkillBaseURL forKey:kSkillsMarketSkillBaseURLKey];
+    [self notify];
+}
+
+- (void)setSkillsMarketSkillBaseToken:(NSString *)skillsMarketSkillBaseToken {
+    NSString *t = skillsMarketSkillBaseToken ?: @"";
+    if ([_skillsMarketSkillBaseToken isEqualToString:t]) return;
+    _skillsMarketSkillBaseToken = [t copy];
+    [NSUserDefaults.standardUserDefaults setObject:_skillsMarketSkillBaseToken forKey:kSkillsMarketSkillBaseTokenKey];
+    [self notify];
 }
 
 - (void)setAutoConnect:(BOOL)autoConnect {

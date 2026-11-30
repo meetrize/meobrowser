@@ -51,6 +51,11 @@
 - Page Pack 固定 prompt / 用户 Recipe 共享
 - 爬虫结果 AI 清洗；Bundle → Scraper 字段草稿（PC-3）
 
+## Phase E — 技能（Skills）
+
+左侧竖栏「技能」从占位升级为：常用面板 + 开源/国产市场安装。  
+方案见 [ai-assistant-skills-upgrade-plan.md](ai-assistant-skills-upgrade-plan.md)（SK-0～SK-4）。
+
 ---
 
 ## 验收（A）

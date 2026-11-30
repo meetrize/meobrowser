@@ -68,6 +68,7 @@
 | [minimal-browser/ai-bridge-design.md](minimal-browser/ai-bridge-design.md) | AI Bridge — 本机网页对话标签 → OpenAI 兼容 API 中转 |
 | [minimal-browser/ai-bridge-api.md](minimal-browser/ai-bridge-api.md) | AI Bridge — 外部接入 API 手册（地址 / 协议 / curl·SDK·Cursor） |
 | [minimal-browser/ai-bridge-development-plan.md](minimal-browser/ai-bridge-development-plan.md) | AI Bridge — 分阶段开发计划（BR-0～BR-3） |
+| [minimal-browser/ai-assistant-skills-upgrade-plan.md](minimal-browser/ai-assistant-skills-upgrade-plan.md) | AI 助手 · 技能模块升级 — 常用面板 + 国产/开源市场接入（SK-0～SK-4） |
 | [minimal-browser/anti-bot-session-design.md](minimal-browser/anti-bot-session-design.md) | 反风控与会话稳定 — UA 对齐、休眠保护、登录助手抑制、按站清除 |
 | [minimal-browser/anti-bot-session-development-plan.md](minimal-browser/anti-bot-session-development-plan.md) | 反风控与会话稳定 — 分阶段开发计划（AB-0～AB-4） |
 | [minimal-browser/companion-protocol.md](minimal-browser/companion-protocol.md) | 登录助手 Companion — Bonjour / OTP 消息协议 |
