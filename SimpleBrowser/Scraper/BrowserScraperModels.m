@@ -333,6 +333,56 @@ static NSString *MeoNonNullString(id value) {
 
 @end
 
+@implementation BrowserScraperAPIConfig
+
++ (instancetype)defaultConfig {
+    BrowserScraperAPIConfig *c = [[self alloc] init];
+    c.requestURLTemplate = @"";
+    c.itemsPath = @"";
+    c.pageSize = 8;
+    c.startOffset = 0;
+    return c;
+}
+
++ (instancetype)configWithDictionary:(NSDictionary *)dict {
+    BrowserScraperAPIConfig *c = [self defaultConfig];
+    if (![dict isKindOfClass:[NSDictionary class]]) return c;
+    c.requestURLTemplate = MeoNonNullString(dict[@"requestURLTemplate"]);
+    c.itemsPath = MeoNonNullString(dict[@"itemsPath"]);
+    if (dict[@"pageSize"]) c.pageSize = MAX(1, [dict[@"pageSize"] integerValue]);
+    if (dict[@"startOffset"]) c.startOffset = MAX(0, [dict[@"startOffset"] integerValue]);
+    return c;
+}
+
+- (NSDictionary *)dictionaryRepresentation {
+    return @{
+        @"requestURLTemplate": self.requestURLTemplate ?: @"",
+        @"itemsPath": self.itemsPath ?: @"",
+        @"pageSize": @(MAX(1, self.pageSize)),
+        @"startOffset": @(MAX(0, self.startOffset)),
+    };
+}
+
+- (NSString *)URLStringForPageIndex:(NSInteger)pageIndex {
+    NSInteger size = MAX(1, self.pageSize);
+    NSInteger page = MAX(0, pageIndex);
+    NSInteger offset = MAX(0, self.startOffset) + page * size;
+    NSString *s = self.requestURLTemplate ?: @"";
+    s = [s stringByReplacingOccurrencesOfString:@"{{offset}}"
+                                     withString:[NSString stringWithFormat:@"%ld", (long)offset]];
+    s = [s stringByReplacingOccurrencesOfString:@"{{size}}"
+                                     withString:[NSString stringWithFormat:@"%ld", (long)size]];
+    s = [s stringByReplacingOccurrencesOfString:@"{{page}}"
+                                     withString:[NSString stringWithFormat:@"%ld", (long)(page + 1)]];
+    return s;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [[self class] configWithDictionary:[self dictionaryRepresentation]];
+}
+
+@end
+
 @implementation BrowserScraperRecipe
 
 + (instancetype)blankRecipeNamed:(NSString *)name {
@@ -355,6 +405,7 @@ static NSString *MeoNonNullString(id value) {
     r.schedule = [BrowserScraperSchedule defaultSchedule];
     r.schedule.launchAgentLabel = [NSString stringWithFormat:@"com.example.MeoBrowser.scrape.%@", r.recipeID];
     r.sink = [BrowserScraperSink sinkWithDictionary:@{ @"type": @"xlsx" }];
+    r.api = [BrowserScraperAPIConfig defaultConfig];
     return r;
 }
 
@@ -397,6 +448,8 @@ static NSString *MeoNonNullString(id value) {
     }
     r.sink = [BrowserScraperSink sinkWithDictionary:
               [dict[@"sink"] isKindOfClass:[NSDictionary class]] ? dict[@"sink"] : @{ @"type": @"xlsx" }];
+    r.api = [BrowserScraperAPIConfig configWithDictionary:
+             [dict[@"api"] isKindOfClass:[NSDictionary class]] ? dict[@"api"] : @{}];
     return r;
 }
 
@@ -423,6 +476,7 @@ static NSString *MeoNonNullString(id value) {
         @"session": self.session == BrowserScraperSessionEphemeral ? @"ephemeral" : @"reuseProfile",
         @"schedule": [self.schedule dictionaryRepresentation],
         @"sink": [self.sink dictionaryRepresentation],
+        @"api": [(self.api ?: [BrowserScraperAPIConfig defaultConfig]) dictionaryRepresentation],
     };
 }
 
@@ -431,11 +485,15 @@ static NSString *MeoNonNullString(id value) {
 }
 
 + (NSString *)stringFromMode:(BrowserScraperMode)mode {
-    return mode == BrowserScraperModeScalar ? @"scalar" : @"table";
+    if (mode == BrowserScraperModeScalar) return @"scalar";
+    if (mode == BrowserScraperModeAPI) return @"api";
+    return @"table";
 }
 
 + (BrowserScraperMode)modeFromString:(NSString *)string {
-    return [string isEqualToString:@"scalar"] ? BrowserScraperModeScalar : BrowserScraperModeTable;
+    if ([string isEqualToString:@"scalar"]) return BrowserScraperModeScalar;
+    if ([string isEqualToString:@"api"]) return BrowserScraperModeAPI;
+    return BrowserScraperModeTable;
 }
 
 @end

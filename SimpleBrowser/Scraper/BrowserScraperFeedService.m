@@ -4,6 +4,7 @@
 #import "BrowserScraperRSSWriter.h"
 #import "BrowserScraperRecipeStore.h"
 #import "BrowserScraperEngine.h"
+#import "BrowserScraperAPIRunner.h"
 #import "BrowserScraperModels.h"
 #import "BrowserScraperExcelWriter.h"
 #import "BrowserWindowController.h"
@@ -20,7 +21,8 @@ static const NSTimeInterval kFeedScrapeTimeout = 90.0;
 static const NSTimeInterval kFeedPostLoadSettleSec = 1.2;
 
 @interface BrowserScraperFeedCacheEntry : NSObject
-@property (nonatomic, strong) NSData *body;
+@property (nonatomic, strong) NSData *body; // RSS XML
+@property (nonatomic, strong, nullable) NSData *jsonBody;
 @property (nonatomic, assign) NSTimeInterval expiresAt;
 @property (nonatomic, assign) NSInteger itemCount;
 @end
@@ -28,9 +30,10 @@ static const NSTimeInterval kFeedPostLoadSettleSec = 1.2;
 @implementation BrowserScraperFeedCacheEntry
 @end
 
-@interface BrowserScraperFeedScrapeSession : NSObject <WKNavigationDelegate, BrowserScraperEngineDelegate>
+@interface BrowserScraperFeedScrapeSession : NSObject <WKNavigationDelegate, BrowserScraperEngineDelegate, BrowserScraperAPIRunnerDelegate>
 @property (nonatomic, strong) BrowserScraperRecipe *recipe;
 @property (nonatomic, strong) BrowserScraperEngine *engine;
+@property (nonatomic, strong, nullable) BrowserScraperAPIRunner *apiRunner;
 @property (nonatomic, strong, nullable) WKWebView *webView;
 @property (nonatomic, strong, nullable) NSWindow *hostWindow;
 @property (nonatomic, assign) BOOL ownsWebView;
@@ -78,7 +81,25 @@ static const NSTimeInterval kFeedPostLoadSettleSec = 1.2;
         return;
     }
     self.started = YES;
+    if (self.recipe.mode == BrowserScraperModeAPI) {
+        self.apiRunner = [[BrowserScraperAPIRunner alloc] init];
+        self.apiRunner.delegate = self;
+        [self.apiRunner startWithRecipe:self.recipe webView:webView trialMode:YES];
+        return;
+    }
     [self.engine startFeedPreviewWithRecipe:self.recipe webView:webView];
+}
+
+- (void)scraperAPIRunner:(BrowserScraperAPIRunner *)runner
+         didFinishWithRows:(NSArray<NSDictionary *> *)rows
+                     error:(NSError *)error {
+    (void)runner;
+    [self finishWithRows:rows error:error];
+}
+
+- (void)scraperAPIRunner:(BrowserScraperAPIRunner *)runner didLog:(NSString *)line {
+    (void)runner;
+    NSLog(@"[ScraperFeed][API] %@", line);
 }
 
 - (void)scheduleNavigationSettleTimeout {
@@ -149,6 +170,24 @@ static const NSTimeInterval kFeedPostLoadSettleSec = 1.2;
     self.webView = webView;
     self.liveLoadPollGeneration += 1;
 
+    // JSON 接口模式：同站标签即可直接 fetch，勿 reload 打断会话/挑战 Cookie。
+    if (self.recipe.mode == BrowserScraperModeAPI) {
+        NSURL *tabURL = webView.URL;
+        BOOL hostOK = NO;
+        if (tabURL) hostOK = [self.recipe.match matchesURL:tabURL];
+        if (!hostOK && self.recipe.startURL.length) {
+            NSURL *start = [NSURL URLWithString:self.recipe.startURL];
+            if (start.host.length && [tabURL.host.lowercaseString isEqualToString:start.host.lowercaseString]) {
+                hostOK = YES;
+            }
+        }
+        if (hostOK) {
+            NSLog(@"[ScraperFeed] API mode: use live tab as-is %@", tabURL.absoluteString ?: @"");
+            [self startEngineOnWebView:webView];
+            return;
+        }
+    }
+
     NSURL *url = nil;
     if (self.recipe.startURL.length > 0) {
         url = [NSURL URLWithString:self.recipe.startURL];
@@ -211,7 +250,10 @@ static const NSTimeInterval kFeedPostLoadSettleSec = 1.2;
     self.usedLiveTab = NO;
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
-    config.websiteDataStore = (self.recipe.session == BrowserScraperSessionEphemeral)
+    // API 模式禁止 ephemeral，否则无挑战 Cookie，易 401。
+    BOOL ephemeral = (self.recipe.session == BrowserScraperSessionEphemeral)
+        && self.recipe.mode != BrowserScraperModeAPI;
+    config.websiteDataStore = ephemeral
         ? [WKWebsiteDataStore nonPersistentDataStore]
         : [WKWebsiteDataStore defaultDataStore];
 
@@ -362,6 +404,21 @@ didFinishWithRunDirectory:(NSString *)runDirectory
     return [NSString stringWithFormat:@"%@/scraper/feeds/%@.xml", [self baseURLString], rid];
 }
 
+- (NSString *)feedJSONURLStringForRecipeID:(NSString *)recipeID {
+    NSString *rid = recipeID ?: @"";
+    return [NSString stringWithFormat:@"%@/scraper/feeds/%@.json", [self baseURLString], rid];
+}
+
+- (NSData *)JSONFeedDataFromRows:(NSArray<NSDictionary *> *)rows recipeID:(NSString *)recipeID {
+    NSDictionary *payload = @{
+        @"ok": @YES,
+        @"recipeId": recipeID ?: @"",
+        @"count": @(rows.count),
+        @"items": rows ?: @[],
+    };
+    return [NSJSONSerialization dataWithJSONObject:payload options:NSJSONWritingPrettyPrinted error:nil] ?: [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+}
+
 - (BOOL)startServer:(NSError **)error {
     BrowserScraperFeedPreferences *prefs = BrowserScraperFeedPreferences.sharedPreferences;
     NSError *local = nil;
@@ -438,34 +495,55 @@ didFinishWithRunDirectory:(NSString *)runDirectory
     }
 
     NSString *prefix = @"/scraper/feeds/";
-    NSString *suffix = @".xml";
-    if ([norm hasPrefix:prefix] && [norm hasSuffix:suffix] && norm.length > prefix.length + suffix.length) {
-        NSString *recipeID = [norm substringWithRange:NSMakeRange(prefix.length,
-                                                                  norm.length - prefix.length - suffix.length)];
+    if ([norm hasPrefix:prefix] && norm.length > prefix.length) {
+        NSString *rest = [norm substringFromIndex:prefix.length];
+        NSString *format = @"xml";
+        NSString *recipeID = rest;
+        if ([rest hasSuffix:@".xml"]) {
+            recipeID = [rest substringToIndex:rest.length - 4];
+            format = @"xml";
+        } else if ([rest hasSuffix:@".json"]) {
+            recipeID = [rest substringToIndex:rest.length - 5];
+            format = @"json";
+        } else {
+            respond(404, @"text/plain; charset=utf-8", [@"not found" dataUsingEncoding:NSUTF8StringEncoding]);
+            return;
+        }
         recipeID = [recipeID stringByRemovingPercentEncoding] ?: recipeID;
         if (recipeID.length == 0 || [recipeID containsString:@"/"]) {
             respond(404, @"text/plain; charset=utf-8", [@"not found" dataUsingEncoding:NSUTF8StringEncoding]);
             return;
         }
-        [self serveFeedForRecipeID:recipeID respond:respond];
+        [self serveFeedForRecipeID:recipeID format:format respond:respond];
         return;
     }
 
     respond(404, @"text/plain; charset=utf-8", [@"not found" dataUsingEncoding:NSUTF8StringEncoding]);
 }
 
-- (void)storeCacheForRecipeID:(NSString *)recipeID body:(NSData *)body itemCount:(NSInteger)itemCount {
-    if (recipeID.length == 0 || body.length == 0 || itemCount <= 0) {
+- (void)storeCacheForRecipeID:(NSString *)recipeID
+                    rssBody:(NSData *)rssBody
+                   jsonBody:(NSData *)jsonBody
+                  itemCount:(NSInteger)itemCount {
+    if (recipeID.length == 0 || itemCount <= 0) {
+        return;
+    }
+    if (rssBody.length == 0 && jsonBody.length == 0) {
         return;
     }
     dispatch_async(self.workQueue, ^{
         BrowserScraperFeedCacheEntry *entry = [[BrowserScraperFeedCacheEntry alloc] init];
-        entry.body = body;
+        entry.body = rssBody;
+        entry.jsonBody = jsonBody;
         entry.itemCount = itemCount;
         entry.expiresAt = [NSDate date].timeIntervalSince1970 + kFeedCacheTTL;
         self.cache[recipeID] = entry;
         NSLog(@"[ScraperFeed] cache store %@ (%ld items)", recipeID, (long)itemCount);
     });
+}
+
+- (void)storeCacheForRecipeID:(NSString *)recipeID body:(NSData *)body itemCount:(NSInteger)itemCount {
+    [self storeCacheForRecipeID:recipeID rssBody:body jsonBody:nil itemCount:itemCount];
 }
 
 /// 后台刷新缓存；不阻塞当前 HTTP 响应（适配阅读器短超时）。
@@ -482,38 +560,53 @@ didFinishWithRunDirectory:(NSString *)runDirectory
     __weak typeof(self) weakSelf = self;
     NSLog(@"[ScraperFeed] background refresh enqueue %@", recipeID);
     [self enqueueScrapeRecipeID:recipeID
-                     completion:^(NSData *rss, NSInteger itemCount, NSError *error) {
+                     completion:^(NSData *rss, NSData *json, NSInteger itemCount, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         [strongSelf.backgroundRefreshIDs removeObject:recipeID];
-        if (error || rss.length == 0 || itemCount <= 0) {
+        if (error || itemCount <= 0 || (rss.length == 0 && json.length == 0)) {
             NSLog(@"[ScraperFeed] background refresh failed %@: %@", recipeID, error.localizedDescription ?: @"empty");
             return;
         }
-        [strongSelf storeCacheForRecipeID:recipeID body:rss itemCount:itemCount];
+        [strongSelf storeCacheForRecipeID:recipeID rssBody:rss jsonBody:json itemCount:itemCount];
     }];
 }
 
 - (void)respondWithScrapeResultForRecipeID:(NSString *)recipeID
+                                    format:(NSString *)format
                                    respond:(BrowserScraperFeedHTTPRespondBlock)respond {
+    BOOL wantJSON = [format isEqualToString:@"json"];
     __weak typeof(self) weakSelf = self;
     [self enqueueScrapeRecipeID:recipeID
-                     completion:^(NSData *rss, NSInteger itemCount, NSError *error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (error || rss.length == 0) {
+                     completion:^(NSData *rss, NSData *json, NSInteger itemCount, NSError *error) {
+        (void)weakSelf;
+        if (error || itemCount <= 0) {
             NSInteger code = error.code == 404 ? 404 : (error.code == 504 ? 504 : 500);
             NSString *msg = error.localizedDescription ?: @"scrape failed";
             respond(code, @"text/plain; charset=utf-8", [msg dataUsingEncoding:NSUTF8StringEncoding]);
             return;
         }
-        [strongSelf storeCacheForRecipeID:recipeID body:rss itemCount:itemCount];
+        if (wantJSON) {
+            if (json.length == 0) {
+                json = [NSJSONSerialization dataWithJSONObject:@{
+                    @"ok": @YES, @"recipeId": recipeID ?: @"", @"count": @0, @"items": @[]
+                } options:0 error:nil];
+            }
+            respond(200, @"application/json; charset=utf-8", json);
+            return;
+        }
+        if (rss.length == 0) {
+            respond(500, @"text/plain; charset=utf-8", [@"empty feed" dataUsingEncoding:NSUTF8StringEncoding]);
+            return;
+        }
         respond(200, @"application/rss+xml; charset=utf-8", rss);
     }];
 }
 
-- (void)serveFeedForRecipeID:(NSString *)recipeID respond:(BrowserScraperFeedHTTPRespondBlock)respond {
+- (void)serveFeedForRecipeID:(NSString *)recipeID
+                      format:(NSString *)format
+                     respond:(BrowserScraperFeedHTTPRespondBlock)respond {
+    BOOL wantJSON = [format isEqualToString:@"json"];
     __weak typeof(self) weakSelf = self;
-    // stale-while-revalidate：先秒回缓存/spill，再后台现抽。
-    // 阅读器（如 feedgen）连接测试常只有 5s，同步现抽会超时。
     dispatch_async(self.workQueue, ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
@@ -522,10 +615,16 @@ didFinishWithRunDirectory:(NSString *)runDirectory
         }
         BrowserScraperFeedCacheEntry *hit = strongSelf.cache[recipeID];
         NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-        BOOL fresh = hit && hit.expiresAt > now && hit.body.length > 0 && hit.itemCount > 0;
-        BOOL usable = hit && hit.body.length > 0 && hit.itemCount > 0;
-        NSData *cachedBody = usable ? hit.body : nil;
+        NSData *cachedBody = nil;
+        if (wantJSON) {
+            cachedBody = (hit.jsonBody.length > 0) ? hit.jsonBody : nil;
+        } else {
+            cachedBody = (hit.body.length > 0) ? hit.body : nil;
+        }
+        BOOL fresh = hit && hit.expiresAt > now && cachedBody.length > 0 && hit.itemCount > 0;
+        BOOL usable = cachedBody.length > 0 && hit.itemCount > 0;
         NSInteger cachedCount = usable ? hit.itemCount : 0;
+        NSData *bodyCopy = usable ? cachedBody : nil;
 
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) mainSelf = weakSelf;
@@ -540,44 +639,49 @@ didFinishWithRunDirectory:(NSString *)runDirectory
             }
             BOOL hasLive = [mainSelf liveWebViewMatchingRecipe:recipe] != nil;
 
-            if (cachedBody) {
-                NSLog(@"[ScraperFeed] %@ cache %@ (%ld items)%@",
+            if (bodyCopy) {
+                NSLog(@"[ScraperFeed] %@ cache %@ (%ld items) format=%@",
                       fresh ? @"fresh" : @"stale",
                       recipeID,
                       (long)cachedCount,
-                      hasLive ? @", refresh live" : @"");
-                respond(200, @"application/rss+xml; charset=utf-8", cachedBody);
+                      format);
+                respond(200,
+                        wantJSON ? @"application/json; charset=utf-8" : @"application/rss+xml; charset=utf-8",
+                        bodyCopy);
                 if (!fresh || hasLive) {
                     [mainSelf enqueueBackgroundRefreshForRecipeID:recipeID];
                 }
                 return;
             }
 
-            // 冷启动：用最近一次 run spill 秒回合法 RSS，再后台刷新。
             NSArray<NSDictionary *> *spill = [mainSelf latestSpillRowsForRecipeID:recipeID];
             if (spill.count > 0) {
                 NSData *rss = [BrowserScraperRSSWriter RSS2DataFromRows:spill recipe:recipe];
-                NSLog(@"[ScraperFeed] spill fast-path %@ (%lu rows)", recipeID, (unsigned long)spill.count);
-                respond(200, @"application/rss+xml; charset=utf-8", rss);
-                [mainSelf storeCacheForRecipeID:recipeID body:rss itemCount:(NSInteger)spill.count];
+                NSData *json = [mainSelf JSONFeedDataFromRows:spill recipeID:recipeID];
+                NSLog(@"[ScraperFeed] spill fast-path %@ (%lu rows) format=%@",
+                      recipeID, (unsigned long)spill.count, format);
+                respond(200,
+                        wantJSON ? @"application/json; charset=utf-8" : @"application/rss+xml; charset=utf-8",
+                        wantJSON ? json : rss);
+                [mainSelf storeCacheForRecipeID:recipeID rssBody:rss jsonBody:json itemCount:(NSInteger)spill.count];
                 [mainSelf enqueueBackgroundRefreshForRecipeID:recipeID];
                 return;
             }
 
-            NSLog(@"[ScraperFeed] cold scrape %@ (no cache/spill)", recipeID);
-            [mainSelf respondWithScrapeResultForRecipeID:recipeID respond:respond];
+            NSLog(@"[ScraperFeed] cold scrape %@ format=%@", recipeID, format);
+            [mainSelf respondWithScrapeResultForRecipeID:recipeID format:format respond:respond];
         });
     });
 }
 
 - (void)enqueueScrapeRecipeID:(NSString *)recipeID
-                   completion:(void (^)(NSData *_Nullable rss, NSInteger itemCount, NSError *_Nullable error))completion {
+                   completion:(void (^)(NSData *_Nullable rss, NSData *_Nullable json, NSInteger itemCount, NSError *_Nullable error))completion {
     NSAssert([NSThread isMainThread], @"enqueue must be main");
     __weak typeof(self) weakSelf = self;
     dispatch_block_t job = ^{
-        [weakSelf runScrapeRecipeID:recipeID completion:^(NSData *rss, NSInteger itemCount, NSError *error) {
+        [weakSelf runScrapeRecipeID:recipeID completion:^(NSData *rss, NSData *json, NSInteger itemCount, NSError *error) {
             if (completion) {
-                completion(rss, itemCount, error);
+                completion(rss, json, itemCount, error);
             }
             [weakSelf finishCurrentJobAndDrain];
         }];
@@ -685,10 +789,10 @@ didFinishWithRunDirectory:(NSString *)runDirectory
 }
 
 - (void)runScrapeRecipeID:(NSString *)recipeID
-               completion:(void (^)(NSData *_Nullable rss, NSInteger itemCount, NSError *_Nullable error))completion {
+               completion:(void (^)(NSData *_Nullable rss, NSData *_Nullable json, NSInteger itemCount, NSError *_Nullable error))completion {
     BrowserScraperRecipe *recipe = [[BrowserScraperRecipeStore sharedStore] recipeWithID:recipeID];
     if (!recipe) {
-        completion(nil, 0, [NSError errorWithDomain:@"BrowserScraperFeed"
+        completion(nil, nil, 0, [NSError errorWithDomain:@"BrowserScraperFeed"
                                                code:404
                                            userInfo:@{NSLocalizedDescriptionKey: @"recipe not found"}]);
         return;
@@ -696,14 +800,19 @@ didFinishWithRunDirectory:(NSString *)runDirectory
 
     WKWebView *live = [self liveWebViewMatchingRecipe:recipe];
     if (!live && recipe.startURL.length == 0) {
-        completion(nil, 0, [NSError errorWithDomain:@"BrowserScraperFeed"
+        completion(nil, nil, 0, [NSError errorWithDomain:@"BrowserScraperFeed"
                                                code:400
                                            userInfo:@{NSLocalizedDescriptionKey: @"recipe missing startURL，且无已打开的匹配标签页"}]);
         return;
     }
 
+    BrowserScraperRecipe *runRecipe = [recipe copy];
+    if (runRecipe.mode == BrowserScraperModeAPI) {
+        runRecipe.session = BrowserScraperSessionReuseProfile;
+    }
+
     BrowserScraperFeedScrapeSession *session = [[BrowserScraperFeedScrapeSession alloc] init];
-    session.recipe = recipe;
+    session.recipe = runRecipe;
     session.engine = [[BrowserScraperEngine alloc] init];
     session.engine.delegate = session;
     session.usedLiveTab = (live != nil);
@@ -711,38 +820,44 @@ didFinishWithRunDirectory:(NSString *)runDirectory
 
     __weak BrowserScraperFeedScrapeSession *weakSession = session;
     __block BOOL responded = NO;
-    void (^finishOnce)(NSData *, NSInteger, NSError *) = ^(NSData *rss, NSInteger itemCount, NSError *error) {
+    void (^finishOnce)(NSData *, NSData *, NSInteger, NSError *) = ^(NSData *rss, NSData *json, NSInteger itemCount, NSError *error) {
         if (responded) {
             return;
         }
         responded = YES;
-        completion(rss, itemCount, error);
+        completion(rss, json, itemCount, error);
     };
 
     BOOL usedLive = (live != nil);
+    __weak typeof(self) weakSelf = self;
     session.completion = ^(NSArray<NSDictionary *> *rows, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
         NSArray<NSDictionary *> *finalRows = rows ?: @[];
         if (error) {
             // 离屏失败可用 spill 兜底；live 标签必须反映当前页，禁止旧数据冒充实时。
             if (!usedLive) {
-                NSArray *spill = [self latestSpillRowsForRecipeID:recipeID];
+                NSArray *spill = [strongSelf latestSpillRowsForRecipeID:recipeID];
                 if (spill.count > 0) {
-                    NSData *rss = [BrowserScraperRSSWriter RSS2DataFromRows:spill recipe:recipe];
-                    finishOnce(rss, (NSInteger)spill.count, nil);
+                    NSData *rss = [BrowserScraperRSSWriter RSS2DataFromRows:spill recipe:runRecipe];
+                    NSData *json = [strongSelf JSONFeedDataFromRows:spill recipeID:recipeID];
+                    [strongSelf storeCacheForRecipeID:recipeID rssBody:rss jsonBody:json itemCount:(NSInteger)spill.count];
+                    finishOnce(rss, json, (NSInteger)spill.count, nil);
                     return;
                 }
             }
-            finishOnce(nil, 0, error);
+            finishOnce(nil, nil, 0, error);
             return;
         }
         if (finalRows.count == 0 && !usedLive) {
-            NSArray *spill = [self latestSpillRowsForRecipeID:recipeID];
+            NSArray *spill = [strongSelf latestSpillRowsForRecipeID:recipeID];
             if (spill.count > 0) {
                 finalRows = spill;
             }
         }
-        NSData *rss = [BrowserScraperRSSWriter RSS2DataFromRows:finalRows recipe:recipe];
-        finishOnce(rss, (NSInteger)finalRows.count, nil);
+        NSData *rss = [BrowserScraperRSSWriter RSS2DataFromRows:finalRows recipe:runRecipe];
+        NSData *json = [strongSelf JSONFeedDataFromRows:finalRows recipeID:recipeID];
+        [strongSelf storeCacheForRecipeID:recipeID rssBody:rss jsonBody:json itemCount:(NSInteger)finalRows.count];
+        finishOnce(rss, json, (NSInteger)finalRows.count, nil);
     };
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFeedScrapeTimeout * NSEC_PER_SEC)),
@@ -752,7 +867,10 @@ didFinishWithRunDirectory:(NSString *)runDirectory
             return;
         }
         [strongSession.engine cancel];
-        NSArray *partial = strongSession.engine.previewRows ?: @[];
+        [strongSession.apiRunner cancel];
+        NSArray *partial = strongSession.apiRunner
+            ? (strongSession.apiRunner.previewRows ?: @[])
+            : (strongSession.engine.previewRows ?: @[]);
         if (partial.count > 0) {
             [strongSession finishWithRows:partial error:nil];
             return;

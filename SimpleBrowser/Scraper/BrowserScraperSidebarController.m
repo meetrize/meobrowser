@@ -7,8 +7,10 @@
 #import "BrowserScraperValueTransform.h"
 #import "BrowserScraperEngine.h"
 #import "BrowserScraperMySQLWriter.h"
+#import "BrowserScraperExcelWriter.h"
 #import "BrowserScraperScheduleManager.h"
 #import "BrowserScraperFeedService.h"
+#import "BrowserScraperAPIRunner.h"
 #import "MeoTask.h"
 #import "MeoTaskStore.h"
 #import "MeoTaskNotifier.h"
@@ -180,7 +182,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 @property (nonatomic, weak) BrowserScraperSidebarController *owner;
 @end
 
-@interface BrowserScraperSidebarController () <BrowserScraperEngineDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate>
+@interface BrowserScraperSidebarController () <BrowserScraperEngineDelegate, BrowserScraperAPIRunnerDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate>
 @property (nonatomic, strong) NSView *rootView;
 @property (nonatomic, strong) NSLayoutConstraint *widthConstraint;
 @property (nonatomic, assign, readwrite) BOOL visible;
@@ -228,6 +230,16 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 @property (nonatomic, strong) SBTextField *feedURLField;
 @property (nonatomic, strong) NSButton *feedURLCopyButton;
 @property (nonatomic, strong) NSTextField *feedHintLabel;
+@property (nonatomic, strong) SBTextField *feedJSONURLField;
+@property (nonatomic, strong) NSButton *feedJSONURLCopyButton;
+@property (nonatomic, strong) NSStackView *apiConfigStack;
+@property (nonatomic, strong) SBTextField *apiURLTemplateField;
+@property (nonatomic, strong) SBTextField *apiItemsPathField;
+@property (nonatomic, strong) SBTextField *apiPageSizeField;
+@property (nonatomic, strong) NSButton *apiProbeButton;
+@property (nonatomic, strong) NSButton *apiReutersTemplateButton;
+@property (nonatomic, strong) BrowserScraperAPIRunner *apiRunner;
+@property (nonatomic, strong) NSStackView *domPathsStack;
 @property (nonatomic, strong) NSTableView *fieldsTable;
 @property (nonatomic, strong) BrowserScraperFieldsTableDelegate *fieldsTableDelegate;
 @property (nonatomic, strong) NSTableView *previewTable;
@@ -747,7 +759,9 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     [self.nameField setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                              forOrientation:NSLayoutConstraintOrientationVertical];
     self.modePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [self.modePopup addItemsWithTitles:@[ @"表格 / 列表", @"单一数据" ]];
+    [self.modePopup addItemsWithTitles:@[ @"表格 / 列表", @"单一数据", @"JSON 接口" ]];
+    self.modePopup.target = self;
+    self.modePopup.action = @selector(modePopupChanged:);
     self.containerField = [SBTextField standardField];
     self.rowPathField = [SBTextField standardField];
 
@@ -786,9 +800,43 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     NSStackView *actionRow = [self hrowViews:@[detect, pickContainer, reanalyze] spacing:6];
     NSStackView *containerRow = [self hrowLabel:@"容器" field:self.containerField];
     NSStackView *rowPathRow = [self hrowLabel:@"行path" field:self.rowPathField];
+    self.domPathsStack = [NSStackView stackViewWithViews:@[actionRow, containerRow, rowPathRow]];
+    self.domPathsStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    self.domPathsStack.alignment = NSLayoutAttributeLeading;
+    self.domPathsStack.spacing = 5;
+    self.domPathsStack.translatesAutoresizingMaskIntoConstraints = NO;
+
+    self.apiURLTemplateField = [SBTextField standardField];
+    self.apiURLTemplateField.placeholderString = @"https://…?…{{offset}}…{{size}}…";
+    self.apiItemsPathField = [SBTextField standardField];
+    self.apiItemsPathField.placeholderString = @"如 result.articles";
+    self.apiPageSizeField = [SBTextField standardField];
+    self.apiPageSizeField.stringValue = @"8";
+    self.apiProbeButton = [self scraperButton:@"用当前标签试请求" symbol:@"network"
+                                         tone:BrowserScraperButtonTonePrimary
+                                       target:self action:@selector(apiProbeClicked:)];
+    self.apiReutersTemplateButton = [self scraperButton:@"路透 World 模板" symbol:@"doc.text"
+                                                   tone:BrowserScraperButtonToneSecondary
+                                                 target:self action:@selector(apiReutersTemplateClicked:)];
+    NSStackView *apiURLRow = [self hrowLabel:@"接口" field:self.apiURLTemplateField];
+    NSStackView *apiItemsRow = [self hrowLabel:@"items" field:self.apiItemsPathField];
+    NSStackView *apiSizeRow = [self hrowViews:@[
+        [self makeLabel:@"size"], self.apiPageSizeField, self.apiProbeButton, self.apiReutersTemplateButton
+    ] spacing:6];
+    NSTextField *apiHint = [self makeLabel:@"经本浏览器标签 Cookie 请求；请先打开同站页面通过验证。URL 可用 {{offset}} {{size}} {{page}}。"];
+    apiHint.maximumNumberOfLines = 2;
+    self.apiConfigStack = [NSStackView stackViewWithViews:@[
+        [self makeSectionTitle:@"JSON 接口"],
+        apiURLRow, apiItemsRow, apiSizeRow, apiHint
+    ]];
+    self.apiConfigStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    self.apiConfigStack.alignment = NSLayoutAttributeLeading;
+    self.apiConfigStack.spacing = 5;
+    self.apiConfigStack.translatesAutoresizingMaskIntoConstraints = NO;
+    self.apiConfigStack.hidden = YES;
 
     NSStackView *topStack = [NSStackView stackViewWithViews:@[
-        strategyRow, nameRow, actionRow, containerRow, rowPathRow,
+        strategyRow, nameRow, self.domPathsStack, self.apiConfigStack,
         [self makeSectionTitle:@"检测候选"]
     ]];
     topStack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -1088,10 +1136,18 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     self.feedURLCopyButton = [self scraperButton:@"复制订阅链接" symbol:@"link"
                                             tone:BrowserScraperButtonToneSecondary
                                           target:self action:@selector(copyFeedURLClicked:)];
-    self.feedHintLabel = [self makeLabel:@"本机 RSS：先秒回缓存，后台刷新标签页（适配短超时阅读器）。"];
+    self.feedJSONURLField = [SBTextField standardField];
+    self.feedJSONURLField.editable = NO;
+    self.feedJSONURLField.selectable = YES;
+    self.feedJSONURLField.placeholderString = @"…/feeds/{id}.json";
+    self.feedJSONURLCopyButton = [self scraperButton:@"复制 JSON API" symbol:@"curlybraces"
+                                                tone:BrowserScraperButtonToneSecondary
+                                              target:self action:@selector(copyFeedJSONURLClicked:)];
+    self.feedHintLabel = [self makeLabel:@"本机 RSS/JSON：经浏览器会话抓取；App 退出后不可用。"];
     self.feedHintLabel.maximumNumberOfLines = 2;
     NSStackView *feedURLRow = [self hrowLabel:@"订阅" field:self.feedURLField];
-    NSStackView *feedActionRow = [self hrowViews:@[self.feedURLCopyButton] spacing:6];
+    NSStackView *feedJSONRow = [self hrowLabel:@"JSON" field:self.feedJSONURLField];
+    NSStackView *feedActionRow = [self hrowViews:@[self.feedURLCopyButton, self.feedJSONURLCopyButton] spacing:6];
 
     self.sinkPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [self.sinkPopup addItemsWithTitles:@[ @"Excel (xlsx)", @"CSV", @"JSON", @"MySQL" ]];
@@ -1148,8 +1204,8 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [self makeSectionTitle:@"任务"],
         sessionRow, schedRow, self.legacyLaunchAgentCheck, tasksEntryRow, self.planTaskStatusLabel, taskHint,
         sep2,
-        [self makeSectionTitle:@"RSS 订阅"],
-        feedURLRow, feedActionRow, self.feedHintLabel,
+        [self makeSectionTitle:@"RSS / JSON API"],
+        feedURLRow, feedJSONRow, feedActionRow, self.feedHintLabel,
         sep3,
         [self makeSectionTitle:@"导出"],
         sinkRow, pathRow, self.mysqlFieldsStack,
@@ -1320,9 +1376,17 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 
 - (void)syncUIFromDraft {
     self.nameField.stringValue = self.draft.name ?: @"";
-    [self.modePopup selectItemAtIndex:self.draft.mode == BrowserScraperModeScalar ? 1 : 0];
+    NSInteger modeIdx = 0;
+    if (self.draft.mode == BrowserScraperModeScalar) modeIdx = 1;
+    else if (self.draft.mode == BrowserScraperModeAPI) modeIdx = 2;
+    [self.modePopup selectItemAtIndex:modeIdx];
     self.containerField.stringValue = self.draft.containerPath ?: @"";
     self.rowPathField.stringValue = self.draft.rowPath ?: @"";
+    BrowserScraperAPIConfig *api = self.draft.api ?: [BrowserScraperAPIConfig defaultConfig];
+    self.apiURLTemplateField.stringValue = api.requestURLTemplate ?: @"";
+    self.apiItemsPathField.stringValue = api.itemsPath ?: @"";
+    self.apiPageSizeField.stringValue = [NSString stringWithFormat:@"%ld", (long)MAX(1, api.pageSize)];
+    [self updateModeDependentUI];
     [self.paginationPopup selectItemAtIndex:(NSInteger)self.draft.pagination.type];
     self.paginationSelectorField.stringValue = self.draft.pagination.selector ?: @"";
     self.maxPagesField.stringValue = [NSString stringWithFormat:@"%ld", (long)self.draft.pagination.maxPages];
@@ -1350,9 +1414,16 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 
 - (void)applyUIToDraft {
     self.draft.name = self.nameField.stringValue;
-    self.draft.mode = self.modePopup.indexOfSelectedItem == 1 ? BrowserScraperModeScalar : BrowserScraperModeTable;
+    NSInteger modeIdx = self.modePopup.indexOfSelectedItem;
+    if (modeIdx == 1) self.draft.mode = BrowserScraperModeScalar;
+    else if (modeIdx == 2) self.draft.mode = BrowserScraperModeAPI;
+    else self.draft.mode = BrowserScraperModeTable;
     self.draft.containerPath = self.containerField.stringValue;
     self.draft.rowPath = self.rowPathField.stringValue;
+    if (!self.draft.api) self.draft.api = [BrowserScraperAPIConfig defaultConfig];
+    self.draft.api.requestURLTemplate = self.apiURLTemplateField.stringValue ?: @"";
+    self.draft.api.itemsPath = self.apiItemsPathField.stringValue ?: @"";
+    self.draft.api.pageSize = MAX(1, self.apiPageSizeField.stringValue.integerValue);
     self.draft.pagination.type = (BrowserScraperPaginationType)self.paginationPopup.indexOfSelectedItem;
     self.draft.pagination.selector = self.paginationSelectorField.stringValue;
     self.draft.pagination.maxPages = MAX(1, self.maxPagesField.stringValue.integerValue);
@@ -1423,7 +1494,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 - (void)applyAnalysisDictionary:(NSDictionary *)analysis {
     if (![analysis isKindOfClass:[NSDictionary class]]) return;
     NSString *type = [analysis[@"type"] isKindOfClass:[NSString class]] ? analysis[@"type"] : @"cards";
-    self.draft.mode = [type isEqualToString:@"scalar"] ? BrowserScraperModeScalar : BrowserScraperModeTable;
+    self.draft.mode = [BrowserScraperRecipe modeFromString:type];
     NSString *container = [analysis[@"containerPath"] isKindOfClass:[NSString class]] ? analysis[@"containerPath"] : @"";
     NSString *rowPath = [analysis[@"rowPath"] isKindOfClass:[NSString class]] ? analysis[@"rowPath"] : @"";
     if (container.length > 0) {
@@ -2588,17 +2659,126 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     BOOL listening = svc.isListening;
     if (saved) {
         self.feedURLField.stringValue = [svc feedURLStringForRecipeID:self.draft.recipeID];
+        self.feedJSONURLField.stringValue = [svc feedJSONURLStringForRecipeID:self.draft.recipeID];
     } else {
         self.feedURLField.stringValue = @"";
+        self.feedJSONURLField.stringValue = @"";
     }
     self.feedURLCopyButton.enabled = saved && listening;
+    self.feedJSONURLCopyButton.enabled = saved && listening;
     if (!saved) {
-        self.feedHintLabel.stringValue = @"先保存策略后可复制本机 RSS 订阅链接。";
+        self.feedHintLabel.stringValue = @"先保存策略后可复制本机 RSS / JSON API 链接。";
     } else if (!listening) {
         self.feedHintLabel.stringValue = @"RSS 服务未启动（浏览器启动时默认开启）。";
     } else {
-        self.feedHintLabel.stringValue = @"本机 RSS：订阅请求先秒回缓存/上次结果，再后台刷新标签；适配 feedgen 等短超时。App 退出后不可用。";
+        self.feedHintLabel.stringValue = @"本机 RSS/JSON：经浏览器会话抓取后缓存；适配短超时阅读器。App 退出后不可用。";
     }
+}
+
+- (void)modePopupChanged:(id)sender {
+    (void)sender;
+    [self applyUIToDraft];
+    [self updateModeDependentUI];
+}
+
+- (void)updateModeDependentUI {
+    BOOL api = (self.draft.mode == BrowserScraperModeAPI) || (self.modePopup.indexOfSelectedItem == 2);
+    self.domPathsStack.hidden = api;
+    self.apiConfigStack.hidden = !api;
+}
+
+- (void)apiReutersTemplateClicked:(id)sender {
+    (void)sender;
+    // offset/size 占位；第一页 offset=0
+    NSString *tmpl =
+        @"https://www.reuters.com/pf/api/v3/content/fetch/articles-by-section-alias-or-id-v1"
+        @"?query=%7B%22arc-site%22%3A%22reuters%22%2C%22fetch_type%22%3A%22collection%22%2C%22offset%22%3A{{offset}}"
+        @"%2C%22section_id%22%3A%22%2Fworld%2F%22%2C%22size%22%3A{{size}}%2C%22uri%22%3A%22%2Fworld%2F%22"
+        @"%2C%22website%22%3A%22reuters%22%7D&d=395&mxId=00000000&_website=reuters";
+    self.apiURLTemplateField.stringValue = tmpl;
+    self.apiItemsPathField.stringValue = @"result.articles";
+    self.apiPageSizeField.stringValue = @"8";
+    [self.modePopup selectItemAtIndex:2];
+    self.draft.mode = BrowserScraperModeAPI;
+    self.draft.startURL = @"https://www.reuters.com/world/";
+    if (!self.draft.match) self.draft.match = [BrowserScraperMatch matchWithDictionary:@{}];
+    self.draft.match.hosts = @[ @"reuters.com", @"www.reuters.com" ];
+    // 默认字段：标题 + 链接
+    if (self.draft.fields.count == 0) {
+        self.draft.fields = @[
+            [BrowserScraperField fieldWithDictionary:@{
+                @"id": @"title", @"name": @"标题", @"kind": @"text", @"path": @"title", @"enabled": @YES
+            }],
+            [BrowserScraperField fieldWithDictionary:@{
+                @"id": @"url", @"name": @"链接", @"kind": @"href", @"path": @"canonical_url", @"enabled": @YES
+            }],
+        ];
+        [self.fieldsTable reloadData];
+        [self rebuildPreviewColumns];
+    }
+    self.nameField.stringValue = self.nameField.stringValue.length ? self.nameField.stringValue : @"路透 World JSON";
+    [self updateModeDependentUI];
+    [self appendLog:@"已填入路透 World 接口模板；请先在标签打开 reuters.com/world/ 再试请求/试运行"];
+}
+
+- (void)apiProbeClicked:(id)sender {
+    (void)sender;
+    [self applyUIToDraft];
+    WKWebView *wv = [self currentWebView];
+    if (!wv) {
+        [self appendLog:@"无当前页面，请先打开同站标签"];
+        return;
+    }
+    if (self.draft.mode != BrowserScraperModeAPI) {
+        [self appendLog:@"请先将模式切到「JSON 接口」"];
+        return;
+    }
+    [self appendLog:@"试请求中…"];
+    __weak typeof(self) weakSelf = self;
+    [BrowserScraperAPIRunner probeFirstPageWithRecipe:self.draft
+                                              webView:wv
+                                           completion:^(NSInteger status, NSString *bodyPreview, NSArray<NSDictionary *> *sampleRows, NSError *error) {
+        if (error) {
+            [weakSelf appendLog:[NSString stringWithFormat:@"试请求失败 HTTP%ld：%@", (long)status, error.localizedDescription]];
+            if (bodyPreview.length) [weakSelf appendLog:bodyPreview];
+            return;
+        }
+        [weakSelf appendLog:[NSString stringWithFormat:@"试请求 OK HTTP%ld · %lu 条", (long)status, (unsigned long)sampleRows.count]];
+        NSInteger shown = 0;
+        for (NSDictionary *row in sampleRows) {
+            if (shown >= 8) break;
+            NSString *title = row[@"标题"] ?: row[@"title"] ?: @"(无标题)";
+            [weakSelf appendLog:[NSString stringWithFormat:@"  · %@", title]];
+            shown++;
+        }
+        if (sampleRows.count) {
+            weakSelf.previewRows = sampleRows;
+            [weakSelf rebuildPreviewColumns];
+            [weakSelf.previewTable reloadData];
+        }
+        if (bodyPreview.length && sampleRows.count == 0) {
+            [weakSelf appendLog:@"响应摘要："];
+            [weakSelf appendLog:bodyPreview];
+        }
+    }];
+}
+
+- (void)copyFeedJSONURLClicked:(id)sender {
+    (void)sender;
+    if (![self draftIsPersisted]) {
+        [self appendLog:@"请先保存策略"];
+        return;
+    }
+    if (!BrowserScraperFeedService.sharedService.isListening) {
+        [self appendLog:@"RSS 服务未启动"];
+        return;
+    }
+    NSString *url = [BrowserScraperFeedService.sharedService feedJSONURLStringForRecipeID:self.draft.recipeID];
+    if (url.length == 0) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:url forType:NSPasteboardTypeString];
+    [self appendLog:@"JSON API 链接已复制"];
 }
 
 - (void)scraperFeedServiceStateDidChange:(NSNotification *)note {
@@ -2776,12 +2956,48 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     self.saveStrategyButton.enabled = enabled;
 }
 
+- (BOOL)scraperIsBusy {
+    return self.engine.running || self.apiRunner.running;
+}
+
+- (void)startAPIRunTrialMode:(BOOL)trial webView:(WKWebView *)wv {
+    if (!self.apiRunner) {
+        self.apiRunner = [[BrowserScraperAPIRunner alloc] init];
+        self.apiRunner.delegate = self;
+    }
+    if (self.apiRunner.running) {
+        [self appendLog:@"已有接口任务在运行，请先停止"];
+        return;
+    }
+    self.draft.session = BrowserScraperSessionReuseProfile;
+    [self setRunningControlsEnabled:NO];
+    [self setRunStatus:trial ? @"试运行中…" : @"运行中…" tone:BrowserScraperButtonTonePrimary];
+    [self appendLog:trial ? @"接口试运行：经当前标签 fetch，最多 10 页" : @"接口运行：经当前标签 fetch"];
+    [self.apiRunner startWithRecipe:self.draft webView:wv trialMode:trial];
+}
+
 - (void)trialRunClicked:(id)sender {
     (void)sender;
     [self applyUIToDraft];
     WKWebView *wv = [self currentWebView];
     if (!wv) {
         [self appendLog:@"无当前页面"];
+        return;
+    }
+    if (self.draft.mode == BrowserScraperModeAPI) {
+        if (self.draft.api.requestURLTemplate.length == 0) {
+            [self appendLog:@"请先配置接口 URL 模板"];
+            return;
+        }
+        if (self.scraperIsBusy) {
+            [self appendLog:@"已有任务在运行，请先停止"];
+            return;
+        }
+        if (self.segment.segmentCount > 1) {
+            self.segment.selectedSegment = 1;
+            [self segmentChanged:self.segment];
+        }
+        [self startAPIRunTrialMode:YES webView:wv];
         return;
     }
     if (self.draft.fields.count == 0) {
@@ -2811,6 +3027,23 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [self appendLog:@"无当前页面"];
         return;
     }
+    if (self.draft.mode == BrowserScraperModeAPI) {
+        if (self.draft.api.requestURLTemplate.length == 0) {
+            [self appendLog:@"请先配置接口 URL 模板"];
+            return;
+        }
+        if (self.scraperIsBusy) {
+            [self appendLog:@"已有任务在运行，请先停止"];
+            return;
+        }
+        NSURL *pageURL = wv.URL;
+        if (pageURL.absoluteString.length > 0 && self.draft.startURL.length == 0) {
+            self.draft.startURL = pageURL.absoluteString;
+        }
+        self.logView.string = @"";
+        [self startAPIRunTrialMode:NO webView:wv];
+        return;
+    }
     if (self.draft.fields.count == 0) {
         [self appendLog:@"请先配置字段"];
         return;
@@ -2836,12 +3069,17 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 
 - (void)pauseClicked:(id)sender {
     (void)sender;
+    if (self.apiRunner.running) {
+        [self appendLog:@"接口模式暂不支持暂停"];
+        return;
+    }
     if (self.engine.paused) [self.engine resume];
     else [self.engine pause];
 }
 
 - (void)stopClicked:(id)sender {
     (void)sender;
+    [self.apiRunner cancel];
     [self.engine cancel];
 }
 
@@ -2864,7 +3102,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 - (void)appendLog:(NSString *)line {
     NSString *text = line ?: @"";
     // 不覆盖运行中的着色状态文案时仍同步一行摘要
-    if (!self.engine.running) {
+    if (!self.engine.running && !self.apiRunner.running) {
         self.runStatusLabel.stringValue = text;
         self.runStatusLabel.textColor = [NSColor secondaryLabelColor];
     }
@@ -2923,6 +3161,118 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [self appendLog:[NSString stringWithFormat:@"无法打开 %@", url.isFileURL ? url.path : url.absoluteString]];
     }
     return YES;
+}
+
+#pragma mark - API runner delegate
+
+- (void)scraperAPIRunner:(BrowserScraperAPIRunner *)runner
+           didAppendRows:(NSArray<NSDictionary *> *)rows
+               totalRows:(NSInteger)totalRows
+                    page:(NSInteger)page {
+    (void)page;
+    if (runner.trialMode) {
+        if (rows.count > 0) {
+            NSMutableArray *preview = [(self.previewRows ?: @[]) mutableCopy];
+            NSMutableArray *raw = [(self.previewRawRows ?: @[]) mutableCopy];
+            [preview addObjectsFromArray:rows];
+            [raw addObjectsFromArray:rows];
+            self.previewRows = preview;
+            self.previewRawRows = raw;
+            [self rebuildPreviewColumns];
+            NSInteger last = (NSInteger)MIN(200, self.previewRows.count) - 1;
+            if (last >= 0) {
+                [self.previewTable scrollRowToVisible:last];
+            }
+        }
+        self.runStatusLabel.stringValue = [NSString stringWithFormat:@"接口试运行 已追加，预览 %lu 行（本轮合计 %ld）",
+                                           (unsigned long)self.previewRows.count, (long)totalRows];
+        self.runStatusLabel.textColor = [NSColor controlAccentColor];
+        return;
+    }
+    [self setRunStatus:[NSString stringWithFormat:@"已采集 %ld 行", (long)totalRows]
+                  tone:BrowserScraperButtonTonePrimary];
+}
+
+- (void)scraperAPIRunner:(BrowserScraperAPIRunner *)runner didLog:(NSString *)line {
+    (void)runner;
+    [self appendLog:line];
+}
+
+- (void)scraperAPIRunner:(BrowserScraperAPIRunner *)runner
+       didFinishWithRows:(NSArray<NSDictionary *> *)rows
+                   error:(NSError *)error {
+    BOOL trial = runner.trialMode;
+    [self setRunningControlsEnabled:YES];
+    if (error) {
+        [self setRunStatus:error.localizedDescription ?: @"失败" tone:BrowserScraperButtonToneDestructive];
+        [self appendLog:error.localizedDescription];
+        return;
+    }
+    if (!trial && rows.count > 0) {
+        // 正式运行：走与 Engine 相同的导出（临时 NDJSON）
+        NSError *writeErr = nil;
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"meo-api-scrape-%@.ndjson", NSUUID.UUID.UUIDString]];
+        [[NSFileManager defaultManager] createFileAtPath:tmp contents:nil attributes:nil];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:tmp];
+        for (NSDictionary *row in rows) {
+            NSData *data = [NSJSONSerialization dataWithJSONObject:row options:0 error:nil];
+            if (!data) continue;
+            [fh writeData:data];
+            [fh writeData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]];
+        }
+        [fh closeFile];
+        NSArray<NSString *> *cols = [BrowserScraperField orderedColumnNamesFromFields:self.draft.fields];
+        BrowserScraperSink *sink = self.draft.sink;
+        if (sink.type == BrowserScraperSinkTypeMySQL) {
+            BOOL ok = [BrowserScraperMySQLWriter writeNDJSONAtPath:tmp config:sink.mysql columnNames:cols error:&writeErr];
+            [self appendLog:ok ? @"MySQL 写入完成" : (writeErr.localizedDescription ?: @"MySQL 失败")];
+        } else {
+            NSString *path = sink.filePath;
+            if (path.length == 0) {
+                NSURL *downloads = [[NSFileManager defaultManager] URLForDirectory:NSDownloadsDirectory
+                                                                         inDomain:NSUserDomainMask
+                                                                appropriateForURL:nil
+                                                                           create:YES
+                                                                            error:nil];
+                NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+                fmt.dateFormat = @"yyyyMMdd-HHmmss";
+                NSString *ext = @"xlsx";
+                if (sink.type == BrowserScraperSinkTypeCSV) ext = @"csv";
+                else if (sink.type == BrowserScraperSinkTypeJSON) ext = @"json";
+                NSString *rawName = self.draft.name.length ? self.draft.name : @"scrape";
+                NSString *safeName = [[rawName stringByReplacingOccurrencesOfString:@"/" withString:@"-"]
+                                      stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+                path = [[downloads.path stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"%@-%@", safeName, [fmt stringFromDate:[NSDate date]]]]
+                        stringByAppendingPathExtension:ext];
+                sink.filePath = path;
+            }
+            BOOL ok = [BrowserScraperExcelWriter writeNDJSONAtPath:tmp
+                                                       outputPath:path
+                                                         sinkType:sink.type
+                                                      columnNames:cols
+                                                            error:&writeErr];
+            [self appendLog:ok ? [NSString stringWithFormat:@"已导出 %@", path] : (writeErr.localizedDescription ?: @"导出失败")];
+            if (ok && path.length) {
+                [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:path] ]];
+            }
+        }
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+    }
+    if (trial) {
+        if (rows.count && self.previewRows.count == 0) {
+            self.previewRows = rows;
+            self.previewRawRows = rows;
+            [self rebuildPreviewColumns];
+        }
+        [self setRunStatus:[NSString stringWithFormat:@"试运行完成 · %lu 行", (unsigned long)self.previewRows.count]
+                      tone:BrowserScraperButtonToneQuiet];
+        [self appendLog:[NSString stringWithFormat:@"接口试运行完成，预览共 %lu 行", (unsigned long)self.previewRows.count]];
+        return;
+    }
+    [self setRunStatus:@"完成" tone:BrowserScraperButtonToneQuiet];
+    [self appendLog:[NSString stringWithFormat:@"接口运行完成 · %lu 行", (unsigned long)rows.count]];
 }
 
 #pragma mark - Engine delegate

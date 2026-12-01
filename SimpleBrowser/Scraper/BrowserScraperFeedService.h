@@ -18,10 +18,12 @@ FOUNDATION_EXPORT NSNotificationName const BrowserScraperFeedServiceStateDidChan
 - (NSString *)baseURLString;
 /// 某策略的订阅 URL；服务未开时仍按 prefs.port 拼装（便于侧栏展示）。
 - (NSString *)feedURLStringForRecipeID:(NSString *)recipeID;
+/// JSON API：`…/scraper/feeds/{id}.json`
+- (NSString *)feedJSONURLStringForRecipeID:(NSString *)recipeID;
 
 /// 按配方跑一轮爬取（优先复用已打开匹配标签，否则离屏）；供计划任务 / Feed 刷新共用。
 - (void)runScrapeRecipeID:(NSString *)recipeID
-               completion:(void (^)(NSData *_Nullable rss, NSInteger itemCount, NSError *_Nullable error))completion;
+               completion:(void (^)(NSData *_Nullable rss, NSData *_Nullable json, NSInteger itemCount, NSError *_Nullable error))completion;
 
 @end
 

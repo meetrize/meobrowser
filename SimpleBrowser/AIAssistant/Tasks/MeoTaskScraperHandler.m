@@ -26,7 +26,8 @@
     }
 
     [BrowserScraperFeedService.sharedService runScrapeRecipeID:recipeId
-                                                    completion:^(NSData *rss, NSInteger itemCount, NSError *error) {
+                                                    completion:^(NSData *rss, NSData *json, NSInteger itemCount, NSError *error) {
+        (void)json;
         if (error) {
             if (completion) completion(NO, nil, error);
             return;

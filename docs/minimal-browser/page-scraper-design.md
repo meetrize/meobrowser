@@ -14,11 +14,11 @@
 |------|------|
 | 标签栏右侧爬虫图标 + 右侧面板 | **可行**。复用 trailing 侧栏槽，新增 `Scraper` kind，与通知 / 助手 / 历史 / 页面插件互斥 |
 | 鼠标 hover 高亮 + 点击选 DOM | **可行**。新建 `BrowserScraperElementPicker`（模式对齐 `LoginElementPicker`），支持容器选择与字段选择 |
-| 单一数据 / 表格数据两种模式 | **可行**。Scalar 字段组 + Table/List 行抽取；侧栏预览 |
+| 单一数据 / 表格 / JSON 接口三种模式 | **可行**。Scalar + Table/List DOM 抽取；`api` 模式经当前标签 `fetch` JSON 接口（抵挡 DataDome 等） |
 | 多种翻页 | **可行**。下一页按钮、页码序列、Load More、无限滚动；页数/行数上限 + 延迟 |
 | 定时任务不影响主进程 | **定稿**：独立 helper `MeoScrapeRunner` + `launchd` LaunchAgent；结果流式 spill 到磁盘，跑完退出 |
 | 保存 Excel / MySQL | **定稿**：CSV / XLSX / JSON 文件导出；MySQL 连接配置 + Keychain 密码 + 自动建表/追加 |
-| 本机 RSS 订阅 API | **定稿（PS-6）**：App 运行时 `127.0.0.1:3922` 提供 RSS 2.0；每次请求实时抽第一页；与 `SimpleBrowser/Feed/`（发现外部 RSS）分离 |
+| 本机 RSS / JSON 订阅 API | **定稿（PS-6）**：App 运行时 `127.0.0.1:3922` 提供 `.xml` RSS 2.0 与 `.json` items；可走 DOM 或 JSON 接口模式；与 `SimpleBrowser/Feed/` 分离 |
 
 **产品名**：对外「页面爬虫」；代码目录 `SimpleBrowser/Scraper/`，类型前缀 `BrowserScraper*`。  
 **产品路径**：PS-0 壳与模型 → PS-1 点选与单页导出 → PS-2 翻页与运行控制 → PS-3 MySQL → PS-4 定时 helper → PS-6 本机 RSS API。
@@ -244,6 +244,17 @@ flowchart TD
 |--------|------|----------------|
 | `scalar` | 容器内一组键值（或单节点） | name=元素标签或 `aria-label`；value=text；link=最近 `a[href]`（若有） |
 | `table` | 表格或重复列表 | `<table>`：用 `thead th` / 首行作列名，`tbody tr` 为行；列表：找重复兄弟结构，列 = 子节点 text/href |
+| `api` | 经浏览器标签请求 JSON 接口 | 字段 `path` 为相对 `api.itemsPath` 条目的点分键（如 `title`、`canonical_url`）；翻页用 `{{offset}}`/`{{size}}`/`{{page}}` |
+
+### 7.2.1 JSON 接口 `api`（`mode=api`）
+
+| 字段 | 含义 |
+|------|------|
+| `requestURLTemplate` | 完整请求 URL；支持 `{{offset}}` `{{size}}` `{{page}}`（page 从 1 起） |
+| `itemsPath` | 响应内数组路径，如 `result.articles`；空则根为数组 |
+| `pageSize` / `startOffset` | 默认 8 / 0；`offset = startOffset + pageIndex * pageSize` |
+
+侧栏提供「路透 World 模板」与「用当前标签试请求」。须先打开同站标签（带 Cookie / 过验证），再试运行或拉 Feed。实现类：`BrowserScraperAPIRunner`（`evaluateJavaScript` + `fetch(..., {credentials:'include'})`）。
 
 ### 7.3 字段 `kind`
 
@@ -483,26 +494,28 @@ window.__meoScraperExtract({
 
 ---
 
-## 12.5 RSS 订阅 API（PS-6）
+## 12.5 RSS / JSON 订阅 API（PS-6）
 
-**定位**：把已保存的爬虫策略（Recipe）暴露为本机 RSS，供 Feed 阅读器订阅；每次拉取实时跑 Engine 第一页。
+**定位**：把已保存的爬虫策略（Recipe）暴露为本机 RSS 或 JSON，供阅读器 / 下游脚本订阅；每次拉取优先复用匹配标签页会话，否则离屏加载。
 
 | 项 | 定稿 |
 |----|------|
 | 运行时 | 仅 MeoBrowser 进程内；退出即不可用 |
-| 地址 | `http://127.0.0.1:3922/scraper/feeds/{recipeId}.xml`（端口可配，默认 3922） |
+| 地址 | `…/scraper/feeds/{recipeId}.xml`（RSS 2.0）与 `…/scraper/feeds/{recipeId}.json`（`{ok,recipeId,count,items}`）；端口默认 3922 |
 | 健康检查 | `GET /health` → `{"ok":true}` |
-| 抽取 | 离屏 `WKWebView` + `startFeedPreviewWithRecipe:`（`maxPages=1`，不写 sink） |
-| 字段映射 | 启发式：`标题`/`title`→title，`链接`/`url`/`href`/`link`→link，`摘要`/`description`/`正文`→description，`时间`/`date`→pubDate |
-| 缓存 | 同 recipeId 内存缓存 60s |
+| DOM 抽取 | 离屏或 live 标签 + `startFeedPreviewWithRecipe:`（`maxPages=1`） |
+| JSON 接口抽取 | `mode=api` → `BrowserScraperAPIRunner`；同站 live 标签**不 reload**，直接 `fetch` |
+| 字段映射（RSS） | 启发式：`标题`/`title`→title，`链接`/`url`/`href`/`link`→link，`摘要`/`description`/`正文`→description，`时间`/`date`→pubDate |
+| 缓存 | 同 recipeId 内存缓存 RSS+JSON 各一份，TTL 60s |
 | 并发 | 串行排队；单次超时约 90s → 504 |
-| 侧栏 | 「RSS 订阅」区展示 URL +「复制订阅链接」 |
+| 侧栏 | 展示 XML/JSON URL +「复制订阅链接」/「复制 JSON API」 |
 | 边界 | **不**接入 `SimpleBrowser/Feed/`（那是发现/阅读外部源） |
 
 ```text
-FeedReader → GET /scraper/feeds/{id}.xml
-          → RecipeStore → offscreen WKWebView → Engine(1 page)
-          → BrowserScraperRSSWriter → RSS 2.0
+Client → GET /scraper/feeds/{id}.xml|.json
+       → RecipeStore → live 匹配标签（优先）或 offscreen WKWebView
+       → Engine(1 page) 或 APIRunner(fetch)
+       → RSSWriter / JSON { items: rows }
 ```
 
 ---
@@ -516,7 +529,8 @@ FeedReader → GET /scraper/feeds/{id}.xml
 5. MySQL：本地库建表并追加两轮运行，行数累加正确。  
 6. 启用 1 分钟间隔定时 → helper 独立进程出现并退出；主 App 内存不随次数线性上涨（Instruments 抽样）。  
 7. 侧栏与 PagePack/助手互斥；输入框支持系统编辑快捷键（SBKit）。  
-8. App 运行中 curl / 阅读器打开已保存策略的 feed URL，返回合法 RSS；60s 内二次请求为 cache hit；App 退出后拉取失败。
+8. App 运行中 curl / 阅读器打开已保存策略的 feed URL，返回合法 RSS；`.json` 返回 `items` 数组；60s 内二次请求为 cache hit；App 退出后拉取失败。  
+9. `mode=api`（如路透 PF JSON）：先在标签打开同站页 → 试请求可见标题 → Feed `.json` 含文章列表（原始 HTTP 会被 DataDome 拦时仍可用）。
 
 ---
 

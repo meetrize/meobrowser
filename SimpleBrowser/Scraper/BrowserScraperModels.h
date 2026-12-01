@@ -5,6 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, BrowserScraperMode) {
     BrowserScraperModeScalar = 0,
     BrowserScraperModeTable = 1,
+    /// 经 WKWebView fetch 请求 JSON 接口，再按字段 path 映射成行。
+    BrowserScraperModeAPI = 2,
 };
 
 typedef NS_ENUM(NSInteger, BrowserScraperFieldKind) {
@@ -115,6 +117,19 @@ typedef NS_ENUM(NSInteger, BrowserScraperMySQLWriteMode) {
 - (BOOL)matchesURL:(NSURL *)url;
 @end
 
+/// JSON 接口模式：在页面上下文中 fetch，按 itemsPath 抽数组，字段 path 为相对 item 的点分键。
+@interface BrowserScraperAPIConfig : NSObject <NSCopying>
+@property (nonatomic, copy) NSString *requestURLTemplate; // 支持 {{offset}} {{size}} {{page}}
+@property (nonatomic, copy) NSString *itemsPath;          // 如 result.articles
+@property (nonatomic, assign) NSInteger pageSize;         // 默认 8
+@property (nonatomic, assign) NSInteger startOffset;      // 默认 0
++ (instancetype)defaultConfig;
++ (instancetype)configWithDictionary:(NSDictionary *)dict;
+- (NSDictionary *)dictionaryRepresentation;
+/// 用当前页参数展开模板。
+- (NSString *)URLStringForPageIndex:(NSInteger)pageIndex; // 0-based
+@end
+
 @interface BrowserScraperRecipe : NSObject <NSCopying>
 @property (nonatomic, copy) NSString *recipeID;
 @property (nonatomic, copy) NSString *name;
@@ -133,6 +148,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperMySQLWriteMode) {
 @property (nonatomic, assign) BrowserScraperSessionMode session;
 @property (nonatomic, strong) BrowserScraperSchedule *schedule;
 @property (nonatomic, strong) BrowserScraperSink *sink;
+@property (nonatomic, strong) BrowserScraperAPIConfig *api;
 + (instancetype)blankRecipeNamed:(NSString *)name;
 + (instancetype)recipeWithDictionary:(NSDictionary *)dict;
 - (NSDictionary *)dictionaryRepresentation;

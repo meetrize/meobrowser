@@ -36,7 +36,7 @@
 | **PS-3** | MySQL sink | **初版完成** | Keychain + mysql CLI 建表/写入 |
 | **PS-4** | Helper 定时 + 会话可配置 | **初版完成** | LaunchAgent；`MeoScrapeRunner` 入 bundle |
 | **PS-5** | Link follow（二期） | 未开始 | 列表 URL → 详情字段 |
-| **PS-6** | 本机 RSS 订阅 API | **初版完成** | loopback RSS 2.0；实时第一页；侧栏复制 URL |
+| **PS-6** | 本机 RSS / JSON 订阅 API | **完成（含 api 模式）** | `.xml` + `.json`；DOM 或经标签 `fetch`；侧栏复制 URL |
 
 ---
 
@@ -164,23 +164,26 @@
 
 ---
 
-## Phase PS-6：本机 RSS 订阅 API
+## Phase PS-6：本机 RSS / JSON 订阅 API
 
 ### 任务
 
 1. `BrowserScraperFeedHTTPServer` + `BrowserScraperFeedPreferences`（默认 port 3922、enabled YES）  
-2. `BrowserScraperFeedService`：`GET /health`、`GET /scraper/feeds/{id}.xml`；60s 缓存；串行抽取队列  
+2. `BrowserScraperFeedService`：`GET /health`、`GET /scraper/feeds/{id}.xml|.json`；60s 缓存；串行抽取队列  
 3. `BrowserScraperEngine startFeedPreviewWithRecipe:webView:`（maxPages=1，不写 sink）  
 4. `BrowserScraperRSSWriter`：行字典启发式映射 → RSS 2.0  
 5. 侧栏「RSS 订阅」：展示 URL + 复制；App 启动/退出起停服务  
 6. Makefile + design §12.5  
+7. **JSON 接口模式**：`BrowserScraperModeAPI` + `BrowserScraperAPIConfig` + `BrowserScraperAPIRunner`；侧栏模式切换 / 试请求 / 路透模板；Feed 同路径走 APIRunner  
 
 ### 验收
 
 - [x] App 运行中 curl / 阅读器可拉已保存策略的 feed，返回合法 RSS  
-- [x] 60s 内二次请求走 cache（日志 `cache hit`）  
+- [x] `GET …/feeds/{id}.json` 返回 `{ok,recipeId,count,items}`  
+- [x] 60s 内二次请求走 cache（日志 `cache hit` / fresh|stale）  
 - [x] App 退出后订阅不可用  
 - [x] 不改动 `SimpleBrowser/Feed/` 对外行为  
+- [x] `mode=api` 经当前标签会话请求（非裸 HTTP），可抵挡仅拦程序流量的站点  
 
 ---
 
