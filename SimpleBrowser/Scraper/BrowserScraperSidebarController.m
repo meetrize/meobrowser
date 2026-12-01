@@ -9,6 +9,9 @@
 #import "BrowserScraperMySQLWriter.h"
 #import "BrowserScraperScheduleManager.h"
 #import "BrowserScraperFeedService.h"
+#import "MeoTask.h"
+#import "MeoTaskStore.h"
+#import "MeoTaskNotifier.h"
 #import "SBTextField.h"
 #import "SBSecureTextField.h"
 #import "SBTextView.h"
@@ -209,6 +212,10 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 @property (nonatomic, strong) NSPopUpButton *sessionPopup;
 @property (nonatomic, strong) NSButton *scheduleCheck;
 @property (nonatomic, strong) SBTextField *intervalField;
+@property (nonatomic, strong) NSButton *legacyLaunchAgentCheck;
+@property (nonatomic, strong) NSTextField *planTaskStatusLabel;
+@property (nonatomic, strong) NSButton *addToPlanTasksButton;
+@property (nonatomic, strong, nullable) id planTaskStoreObserver;
 @property (nonatomic, strong) NSPopUpButton *sinkPopup;
 @property (nonatomic, strong) SBTextField *filePathField;
 @property (nonatomic, strong) SBTextField *mysqlHostField;
@@ -277,11 +284,22 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
                selector:@selector(scraperFeedServiceStateDidChange:)
                    name:BrowserScraperFeedServiceStateDidChangeNotification
                  object:nil];
+        __weak typeof(self) weakSelf = self;
+        _planTaskStoreObserver = [[NSNotificationCenter defaultCenter]
+            addObserverForName:MeoTaskStoreDidChangeNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *n) {
+            [weakSelf refreshPlanTaskStatusUI];
+        }];
     }
     return self;
 }
 
 - (void)dealloc {
+    if (self.planTaskStoreObserver) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self.planTaskStoreObserver];
+    }
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -1041,13 +1059,26 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     [self.sessionPopup addItemsWithTitles:@[ @"共用浏览器 Cookie", @"独立会话" ]];
     self.scheduleCheck = [[NSButton alloc] initWithFrame:NSZeroRect];
     self.scheduleCheck.buttonType = NSButtonTypeSwitch;
-    self.scheduleCheck.title = @"启用定时爬取";
+    self.scheduleCheck.title = @"按间隔同步到计划任务";
+    self.scheduleCheck.toolTip = @"保存后写入 AI 助手计划任务（App 运行时调度），并默认卸载 LaunchAgent";
     self.intervalField = [SBTextField standardField];
+    self.legacyLaunchAgentCheck = [NSButton checkboxWithTitle:@"同时使用 LaunchAgent（App 退出仍跑，易双时钟）"
+                                                       target:self
+                                                       action:@selector(legacyLaunchAgentToggled:)];
+    self.legacyLaunchAgentCheck.font = [NSFont systemFontOfSize:11];
+    self.legacyLaunchAgentCheck.state = NSControlStateValueOff;
+    self.addToPlanTasksButton = [self scraperButton:@"加入计划任务…" symbol:@"checklist"
+                                               tone:BrowserScraperButtonToneSecondary
+                                             target:self action:@selector(addToPlanTasksClicked:)];
+    self.planTaskStatusLabel = [self makeLabel:@"尚未加入计划任务"];
+    self.planTaskStatusLabel.maximumNumberOfLines = 2;
+    self.planTaskStatusLabel.textColor = NSColor.secondaryLabelColor;
     NSStackView *sessionRow = [self hrowLabel:@"会话" field:self.sessionPopup];
     NSStackView *schedRow = [self hrowViews:@[
         self.scheduleCheck, [self makeLabel:@"间隔(分)"], self.intervalField
     ] spacing:6];
-    NSTextField *taskHint = [self makeLabel:@"定时由 MeoScrapeRunner / LaunchAgent 执行，不占用主窗口。"];
+    NSStackView *tasksEntryRow = [self hrowViews:@[self.addToPlanTasksButton] spacing:6];
+    NSTextField *taskHint = [self makeLabel:@"计划任务为权威时钟。勾选「按间隔同步」保存即可；「加入计划任务…」可设每天/每周。"];
     taskHint.maximumNumberOfLines = 2;
 
     self.feedURLField = [SBTextField standardField];
@@ -1115,7 +1146,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         pagTypeRow, pagSelRow, pagNumsRow,
         sep1,
         [self makeSectionTitle:@"任务"],
-        sessionRow, schedRow, taskHint,
+        sessionRow, schedRow, self.legacyLaunchAgentCheck, tasksEntryRow, self.planTaskStatusLabel, taskHint,
         sep2,
         [self makeSectionTitle:@"RSS 订阅"],
         feedURLRow, feedActionRow, self.feedHintLabel,
@@ -1300,6 +1331,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     [self.sessionPopup selectItemAtIndex:self.draft.session == BrowserScraperSessionEphemeral ? 1 : 0];
     self.scheduleCheck.state = self.draft.schedule.enabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.intervalField.stringValue = [NSString stringWithFormat:@"%ld", (long)self.draft.schedule.intervalMinutes];
+    [self refreshPlanTaskStatusUI];
     [self.sinkPopup selectItemAtIndex:(NSInteger)self.draft.sink.type];
     self.filePathField.stringValue = self.draft.sink.filePath ?: @"";
     BrowserScraperMySQLConfig *mysql = self.draft.sink.mysql ?: [BrowserScraperMySQLConfig configWithDictionary:@{}];
@@ -2519,10 +2551,23 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         return;
     }
     NSError *schedErr = nil;
-    [[BrowserScraperScheduleManager sharedManager] applyScheduleForRecipe:self.draft error:&schedErr];
-    if (schedErr) [self appendLog:schedErr.localizedDescription];
+    BOOL keepLA = self.legacyLaunchAgentCheck.state == NSControlStateValueOn;
+    MeoTask *synced = [[BrowserScraperScheduleManager sharedManager]
+                       syncIntervalToPlanTasksForRecipe:self.draft
+                                       keepLaunchAgent:keepLA
+                                                 error:&schedErr];
+    if (schedErr) {
+        [self appendLog:schedErr.localizedDescription];
+    } else if (self.draft.schedule.enabled && synced) {
+        [self appendLog:[NSString stringWithFormat:@"已同步计划任务「%@」%@",
+                         synced.title,
+                         keepLA ? @"（并保留 LaunchAgent）" : @"（已卸载 LaunchAgent）"]];
+    } else if (!self.draft.schedule.enabled) {
+        [self appendLog:@"已停用本策略的间隔计划任务"];
+    }
     [self refreshRecipePopup];
     [self refreshFeedURLUI];
+    [self refreshPlanTaskStatusUI];
     [self appendLog:@"策略已保存"];
 }
 
@@ -2579,6 +2624,150 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     [pb clearContents];
     [pb setString:url forType:NSPasteboardTypeString];
     [self appendLog:@"订阅链接已复制"];
+}
+
+- (void)legacyLaunchAgentToggled:(id)sender {
+    (void)sender;
+    if (self.legacyLaunchAgentCheck.state == NSControlStateValueOn) {
+        [self appendLog:@"已勾选 LaunchAgent：保存后将与计划任务并存，请确认不会双跑"];
+    }
+}
+
+- (void)refreshPlanTaskStatusUI {
+    if (!self.planTaskStatusLabel) return;
+    NSString *rid = self.draft.recipeID;
+    if (rid.length == 0 || ![self draftIsPersisted]) {
+        self.planTaskStatusLabel.stringValue = @"保存策略后可同步/加入计划任务";
+        self.addToPlanTasksButton.enabled = YES;
+        return;
+    }
+    NSArray<MeoTask *> *tasks = [MeoTaskStore.sharedStore scraperTasksForRecipeId:rid];
+    if (tasks.count == 0) {
+        self.planTaskStatusLabel.stringValue = @"本配方尚未加入计划任务";
+        return;
+    }
+    MeoTask *t = tasks.firstObject;
+    NSString *extra = tasks.count > 1
+        ? [NSString stringWithFormat:@"（另有 %lu 条）", (unsigned long)(tasks.count - 1)]
+        : @"";
+    self.planTaskStatusLabel.stringValue = [NSString stringWithFormat:@"本配方已有任务：%@ · %@%@",
+                                            t.enabled ? @"启用中" : @"已停用",
+                                            [t scheduleSummary],
+                                            extra];
+}
+
+- (void)addToPlanTasksClicked:(id)sender {
+    (void)sender;
+    [self applyUIToDraft];
+    if (![self draftIsPersisted]) {
+        // 先保存再加入，避免无 recipeId
+        WKWebView *wv = [self currentWebView];
+        if (wv.URL.absoluteString.length > 0) {
+            self.draft.startURL = wv.URL.absoluteString;
+        }
+        NSError *saveErr = nil;
+        if (![[BrowserScraperRecipeStore sharedStore] saveRecipe:self.draft error:&saveErr]) {
+            [self appendLog:saveErr.localizedDescription ?: @"请先保存策略"];
+            return;
+        }
+        [self refreshRecipePopup];
+        [self refreshFeedURLUI];
+    }
+
+    NSArray<MeoTask *> *existing = [MeoTaskStore.sharedStore scraperTasksForRecipeId:self.draft.recipeID];
+    MeoTask *reuse = existing.firstObject;
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = reuse ? @"更新 / 再建计划任务" : @"加入计划任务";
+    alert.informativeText = reuse
+        ? [NSString stringWithFormat:@"本配方已有「%@」。可更新它或再建一条。默认生效窗口 08:00–22:00。", reuse.title]
+        : [NSString stringWithFormat:@"将策略「%@」加入 AI 助手计划任务。默认生效窗口 08:00–22:00，失败自动重试 2 次。",
+           self.draft.name.length ? self.draft.name : self.draft.recipeID];
+
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 88)];
+    NSPopUpButton *kindPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 60, 300, 24) pullsDown:NO];
+    [kindPopup addItemsWithTitles:@[ @"固定间隔", @"每天", @"每周（周一至五）" ]];
+    if (reuse) {
+        if ([reuse.scheduleKind isEqualToString:MeoTaskScheduleDaily]) [kindPopup selectItemAtIndex:1];
+        else if ([reuse.scheduleKind isEqualToString:MeoTaskScheduleWeekly]) [kindPopup selectItemAtIndex:2];
+    }
+    SBTextField *intervalField = [SBTextField standardField];
+    intervalField.frame = NSMakeRect(0, 30, 300, 24);
+    NSInteger seedMin = reuse
+        ? MAX(1, (NSInteger)(reuse.intervalSec / 60.0))
+        : MAX(1, self.intervalField.stringValue.integerValue);
+    intervalField.stringValue = [NSString stringWithFormat:@"%ld", (long)seedMin];
+    intervalField.placeholderString = @"间隔（分钟）";
+    SBTextField *timeField = [SBTextField standardField];
+    timeField.frame = NSMakeRect(0, 0, 300, 24);
+    timeField.stringValue = reuse.timesOfDay.firstObject.length ? reuse.timesOfDay.firstObject : @"09:00";
+    timeField.placeholderString = @"时刻 HH:mm（每天/每周）";
+    [box addSubview:kindPopup];
+    [box addSubview:intervalField];
+    [box addSubview:timeField];
+    alert.accessoryView = box;
+    if (reuse) {
+        [alert addButtonWithTitle:@"更新已有"];
+        [alert addButtonWithTitle:@"再建一条"];
+        [alert addButtonWithTitle:@"取消"];
+    } else {
+        [alert addButtonWithTitle:@"创建"];
+        [alert addButtonWithTitle:@"取消"];
+    }
+    NSModalResponse resp = [alert runModal];
+    if (reuse) {
+        if (resp == NSAlertThirdButtonReturn) return;
+    } else if (resp != NSAlertFirstButtonReturn) {
+        return;
+    }
+
+    NSInteger idx = kindPopup.indexOfSelectedItem;
+    NSString *kind = MeoTaskScheduleInterval;
+    if (idx == 1) kind = MeoTaskScheduleDaily;
+    else if (idx == 2) kind = MeoTaskScheduleWeekly;
+
+    MeoTask *task = nil;
+    BOOL updateExisting = reuse && (resp == NSAlertFirstButtonReturn);
+    if (updateExisting) {
+        task = reuse;
+        task.scheduleKind = kind;
+        task.intervalSec = MAX(60, intervalField.stringValue.integerValue * 60);
+        task.timesOfDay = @[ timeField.stringValue.length ? timeField.stringValue : @"09:00" ];
+        task.weekdays = @[ @2, @3, @4, @5, @6 ];
+        task.enabled = YES;
+        task.title = [NSString stringWithFormat:@"爬虫：%@", self.draft.name.length ? self.draft.name : self.draft.recipeID];
+        task.nextRunAt = [task computeNextRunAfter:[NSDate date]];
+        NSMutableDictionary *payload = [task.payload mutableCopy] ?: [NSMutableDictionary dictionary];
+        payload[@"recipeId"] = self.draft.recipeID ?: @"";
+        task.payload = payload;
+    } else {
+        task = [MeoTask scraperTaskWithRecipeId:self.draft.recipeID
+                                    recipeTitle:self.draft.name
+                                   scheduleKind:kind
+                                    intervalMin:MAX(1, intervalField.stringValue.integerValue)
+                                     timesOfDay:@[ timeField.stringValue.length ? timeField.stringValue : @"09:00" ]
+                                       weekdays:@[ @2, @3, @4, @5, @6 ]];
+    }
+    task.channelIds = MeoTaskStore.sharedStore.defaultSuccessChannelIds;
+    NSError *err = nil;
+    if (![MeoTaskStore.sharedStore saveTask:task error:&err]) {
+        [self appendLog:err.localizedDescription ?: @"创建计划任务失败"];
+        return;
+    }
+    // 写入 Tasks 后默认关掉 LaunchAgent，避免双时钟（除非用户显式勾选）
+    if (self.legacyLaunchAgentCheck.state != NSControlStateValueOn) {
+        [[BrowserScraperScheduleManager sharedManager]
+         unloadScheduleForRecipeID:self.draft.recipeID
+                             label:self.draft.schedule.launchAgentLabel
+                             error:nil];
+    }
+    self.draft.schedule.enabled = YES;
+    self.draft.schedule.intervalMinutes = MAX(1, (NSInteger)(task.intervalSec / 60.0));
+    self.scheduleCheck.state = NSControlStateValueOn;
+    [[BrowserScraperRecipeStore sharedStore] saveRecipe:self.draft error:nil];
+    [MeoTaskNotifier.sharedNotifier requestMacOSAuthorizationIfNeeded];
+    [self refreshPlanTaskStatusUI];
+    [self appendLog:[NSString stringWithFormat:@"%@计划任务「%@」", updateExisting ? @"已更新" : @"已加入", task.title]];
 }
 
 - (void)setRunningControlsEnabled:(BOOL)enabled {

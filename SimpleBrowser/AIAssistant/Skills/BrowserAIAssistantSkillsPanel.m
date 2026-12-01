@@ -5,6 +5,9 @@
 #import "MeoSkillMarketCatalog.h"
 #import "MeoSkillRecommender.h"
 #import "MeoSkillRecipeBridge.h"
+#import "MeoTask.h"
+#import "MeoTaskStore.h"
+#import "MeoTaskNotifier.h"
 #import "AIPageContextRecipe.h"
 #import "AIPageContextRecipeStore.h"
 #import "SBTextField.h"
@@ -840,6 +843,14 @@ typedef NS_ENUM(NSInteger, MeoSkillsPanelMode) {
     toRecipe.enabled = s.enabled;
     [menu addItem:toRecipe];
 
+    NSMenuItem *schedule = [[NSMenuItem alloc] initWithTitle:@"定时运行…"
+                                                      action:@selector(scheduleSkillFromMenu:)
+                                               keyEquivalent:@""];
+    schedule.target = self;
+    schedule.representedObject = skillId;
+    schedule.enabled = s.enabled;
+    [menu addItem:schedule];
+
     NSString *uninstallTitle = s.bundled ? @"卸载（内置将禁用）" : @"卸载";
     NSMenuItem *uninstallItem = [[NSMenuItem alloc] initWithTitle:uninstallTitle
                                                            action:@selector(uninstallFromMenu:)
@@ -913,6 +924,58 @@ typedef NS_ENUM(NSInteger, MeoSkillsPanelMode) {
     }
     self.statusTip = [NSString stringWithFormat:@"已从配方导入「%@」", skill.title ?: skill.skillId];
     [self reload];
+}
+
+- (void)scheduleSkillFromMenu:(NSMenuItem *)item {
+    NSString *sid = item.representedObject;
+    if (![sid isKindOfClass:[NSString class]] || !sid.length) return;
+    MeoSkill *s = [MeoSkillStore.sharedStore skillWithId:sid];
+    if (!s) return;
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"定时运行技能";
+    alert.informativeText = [NSString stringWithFormat:@"将「%@」加入计划任务。", s.title ?: sid];
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 88)];
+    NSPopUpButton *kindPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 60, 300, 24) pullsDown:NO];
+    [kindPopup addItemsWithTitles:@[ @"单次", @"固定间隔", @"每天", @"每周（周一至五）" ]];
+    SBTextField *intervalField = [SBTextField standardField];
+    intervalField.frame = NSMakeRect(0, 30, 300, 24);
+    intervalField.stringValue = @"60";
+    intervalField.placeholderString = @"间隔（分钟）";
+    NSDatePicker *picker = [[NSDatePicker alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
+    picker.datePickerStyle = NSDatePickerStyleTextFieldAndStepper;
+    picker.datePickerElements = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinute;
+    picker.dateValue = [NSDate dateWithTimeIntervalSinceNow:30 * 60];
+    [box addSubview:kindPopup];
+    [box addSubview:intervalField];
+    [box addSubview:picker];
+    alert.accessoryView = box;
+    [alert addButtonWithTitle:@"创建"];
+    [alert addButtonWithTitle:@"取消"];
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+
+    NSInteger idx = kindPopup.indexOfSelectedItem;
+    NSString *kind = MeoTaskScheduleOnce;
+    if (idx == 1) kind = MeoTaskScheduleInterval;
+    else if (idx == 2) kind = MeoTaskScheduleDaily;
+    else if (idx == 3) kind = MeoTaskScheduleWeekly;
+
+    MeoTask *task = [MeoTask skillTaskWithSkillId:sid
+                                       skillTitle:s.title
+                                         autoSend:YES
+                                     scheduleKind:kind
+                                      intervalMin:MAX(1, intervalField.stringValue.integerValue)
+                                       timesOfDay:@[ @"09:00" ]
+                                         weekdays:@[ @2, @3, @4, @5, @6 ]
+                                           fireAt:picker.dateValue];
+    task.channelIds = MeoTaskStore.sharedStore.defaultSuccessChannelIds;
+    NSError *err = nil;
+    if (![MeoTaskStore.sharedStore saveTask:task error:&err]) {
+        self.statusTip = err.localizedDescription ?: @"创建失败";
+        return;
+    }
+    [MeoTaskNotifier.sharedNotifier requestMacOSAuthorizationIfNeeded];
+    self.statusTip = [NSString stringWithFormat:@"已加入计划任务「%@」", task.title];
 }
 
 - (void)exportToRecipeFromMenu:(NSMenuItem *)item {

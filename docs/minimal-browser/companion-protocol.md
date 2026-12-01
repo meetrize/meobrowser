@@ -113,6 +113,38 @@ UTF-8 JSON payload（length 字节）
 | Android → Mac | ⋮「发送到 Mac」 | Mac 前台窗口新开标签 |
 | Mac → Android | 「标签页」→「发送到手机」或地址栏「发送到手机」图标 | 手机浏览器新开标签（后台则拉起） |
 
+### mac_notification（Mac → Android，计划任务等）
+
+Mac 在任务完成/失败且渠道含 `companion` 时推送；手机展示一条可关闭的高优先级通知。失败**不重试**。
+
+```json
+{
+  "v": 1,
+  "type": "mac_notification",
+  "deviceToken": "long-token",
+  "title": "爬虫：盘前",
+  "body": "抓取 12 条",
+  "taskId": "task_…",
+  "ts": 1710000000
+}
+```
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `deviceToken` | ✅ | 配对令牌 |
+| `title` | ✅ | ≤120 字 |
+| `body` | 可选 | ≤500 字 |
+| `taskId` | 可选 | 计划任务 id |
+| `ts` | 推荐 | Unix 秒 |
+
+确认：
+
+```json
+{ "v": 1, "type": "mac_notification_ok", "taskId": "task_…" }
+```
+
+未授权回 `error`（`unauthorized`）。旧版 Android 忽略未知 type，Mac 侧视为已尽力投递。
+
 ### invite（V2.4，Mac → Android，唤醒用）
 
 Mac 发现 `_meocompanion._tcp` 后建立短连接发送；**不含** `deviceToken` / 配对码。

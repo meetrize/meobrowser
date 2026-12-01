@@ -8,8 +8,16 @@
 #import "AIAssistantCitation.h"
 #import "AIAssistantHistoryPanel.h"
 #import "BrowserAIAssistantSkillsPanel.h"
+#import "BrowserAIAssistantTasksPanel.h"
 #import "MeoSkill.h"
 #import "MeoSkillStore.h"
+#import "MeoTask.h"
+#import "MeoTaskStore.h"
+#import "MeoTaskScheduler.h"
+#import "MeoTaskNotifier.h"
+#import "MeoTaskUIBridge.h"
+#import "AppDelegate.h"
+#import "BrowserWindowController.h"
 #import "AIBridgeRegistry.h"
 #import "AIBridgeService.h"
 #import "AIPageContextCapturer.h"
@@ -459,7 +467,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 }
 @end
 
-@interface BrowserAIAssistantSidebarController () <NSTextViewDelegate, NSTextFieldDelegate, NSPopoverDelegate>
+@interface BrowserAIAssistantSidebarController () <NSTextViewDelegate, NSTextFieldDelegate, NSPopoverDelegate, MeoTaskUIHost>
 @property (nonatomic, strong, readwrite) NSView *view;
 @property (nonatomic, strong) NSLayoutConstraint *widthConstraint;
 @property (nonatomic, assign, readwrite) BOOL visible;
@@ -553,6 +561,9 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 @property (nonatomic, strong, nullable) AIAssistantHistoryPanel *historyPanel;
 @property (nonatomic, strong, nullable) NSPopover *skillsPopover;
 @property (nonatomic, strong, nullable) BrowserAIAssistantSkillsPanel *skillsPanel;
+@property (nonatomic, strong, nullable) NSPopover *tasksPopover;
+@property (nonatomic, strong, nullable) BrowserAIAssistantTasksPanel *tasksPanel;
+@property (nonatomic, strong, nullable) id taskInAppObserver;
 
 @property (nonatomic, assign) BOOL inFlight;
 @property (nonatomic, copy, nullable) NSString *inFlightSessionId;
@@ -587,6 +598,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
         _pageContextExpanded = NO;
         [self buildUI];
         [self applyCollapsedLayoutAnimated:NO];
+        MeoTaskUIBridge.sharedBridge.host = self;
         __weak typeof(self) weakSelf = self;
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         _registryObserver = [nc addObserverForName:AIBridgeRegistryDidChangeNotification
@@ -621,6 +633,17 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                                            usingBlock:^(__unused NSNotification *n) {
             [weakSelf rebuildRecipeButtons];
         }];
+        _taskInAppObserver = [nc addObserverForName:MeoTaskInAppNotifyNotification
+                                              object:nil
+                                               queue:NSOperationQueue.mainQueue
+                                          usingBlock:^(NSNotification *n) {
+            NSString *title = n.userInfo[MeoTaskInAppNotifyTitleKey] ?: @"";
+            NSString *body = n.userInfo[MeoTaskInAppNotifyBodyKey] ?: @"";
+            NSString *tip = body.length ? [NSString stringWithFormat:@"%@：%@", title, body] : title;
+            [weakSelf setStatusTip:tip.length ? tip : @"计划任务提醒"];
+        }];
+        [MeoTaskScheduler.sharedScheduler start];
+        [MeoTaskNotifier.sharedNotifier requestMacOSAuthorizationIfNeeded];
         [self refreshConnectionState];
     }
     return self;
@@ -634,6 +657,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     if (self.storeObserver) [nc removeObserver:self.storeObserver];
     if (self.recipeStoreObserver) [nc removeObserver:self.recipeStoreObserver];
     if (self.skillStoreObserver) [nc removeObserver:self.skillStoreObserver];
+    if (self.taskInAppObserver) [nc removeObserver:self.taskInAppObserver];
 }
 
 #pragma mark - Symbols / rail buttons
@@ -855,8 +879,8 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
                                           action:@selector(placeholderClicked:)
                                          enabled:YES];
     self.tasksButton = [self railButtonSymbol:@"checklist"
-                                       tooltip:@"任务（即将推出）"
-                                        action:@selector(placeholderClicked:)
+                                       tooltip:@"计划任务"
+                                        action:@selector(tasksClicked:)
                                        enabled:YES];
     self.displayButton = [self railButtonSymbol:@"rectangle.split.3x3"
                                          tooltip:@"大屏（即将推出）"
@@ -2239,6 +2263,133 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
     [self setStatusTip:tip];
 }
 
+- (void)applyTasksPopoverSize:(NSSize)size {
+    if (!self.tasksPopover) return;
+    self.tasksPopover.contentSize = size;
+    self.tasksPopover.contentViewController.preferredContentSize = size;
+}
+
+- (void)ensureTasksPopover {
+    if (self.tasksPopover) return;
+    (void)MeoTaskStore.sharedStore;
+    BrowserAIAssistantTasksPanel *panel =
+        [[BrowserAIAssistantTasksPanel alloc] initWithFrame:NSMakeRect(0, 0, 360, 220)];
+    __weak typeof(self) weakSelf = self;
+    panel.onPreferredSizeChanged = ^(NSSize size) {
+        [weakSelf applyTasksPopoverSize:size];
+    };
+    panel.onStatusTip = ^(NSString *tip) {
+        [weakSelf setStatusTip:tip];
+    };
+    self.tasksPanel = panel;
+    [panel reload];
+
+    NSViewController *vc = [[NSViewController alloc] init];
+    vc.view = panel;
+    vc.preferredContentSize = [panel preferredPopoverSize];
+
+    NSPopover *pop = [[NSPopover alloc] init];
+    pop.contentViewController = vc;
+    pop.behavior = NSPopoverBehaviorTransient;
+    pop.delegate = self;
+    pop.contentSize = [panel preferredPopoverSize];
+    self.tasksPopover = pop;
+}
+
+- (void)tasksClicked:(id)sender {
+    (void)sender;
+    [self.historyPopover performClose:nil];
+    [self.skillsPopover performClose:nil];
+    [self ensureTasksPopover];
+    if (self.tasksPopover.shown) {
+        [self.tasksPopover performClose:nil];
+        return;
+    }
+    [self expandIfCollapsed];
+    [self.tasksPanel reload];
+    [self applyTasksPopoverSize:[self.tasksPanel preferredPopoverSize]];
+    NSRectEdge edge = self.collapsed ? NSRectEdgeMinX : NSRectEdgeMaxX;
+    [self.tasksPopover showRelativeToRect:self.tasksButton.bounds
+                                   ofView:self.tasksButton
+                            preferredEdge:edge];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyTasksPopoverSize:[self.tasksPanel preferredPopoverSize]];
+    });
+}
+
+#pragma mark - MeoTaskUIHost
+
+- (void)taskUIHostRunSkillId:(NSString *)skillId
+                    autoSend:(BOOL)autoSend
+                  completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    MeoSkill *skill = [MeoSkillStore.sharedStore loadFullSkillWithId:skillId];
+    if (!skill || !skill.enabled) {
+        if (completion) {
+            completion(NO, nil, [NSError errorWithDomain:@"MeoTaskUI" code:1
+                                               userInfo:@{ NSLocalizedDescriptionKey: @"技能不存在或已禁用" }]);
+        }
+        return;
+    }
+    // 任务调度强制 autoSend 时临时覆盖
+    BOOL prev = skill.autoSend;
+    if (autoSend) skill.autoSend = YES;
+    [self setVisible:YES animated:YES];
+    [self runSkill:skill];
+    skill.autoSend = prev;
+    if (completion) {
+        completion(YES, [NSString stringWithFormat:@"已触发技能「%@」", skill.title ?: skillId], nil);
+    }
+}
+
+- (void)taskUIHostRunRecipeId:(NSString *)recipeId
+                     autoSend:(BOOL)autoSend
+                   completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    AIPageContextRecipe *r = [[AIPageContextRecipeStore sharedStore] recipeWithId:recipeId];
+    if (!r) {
+        if (completion) {
+            completion(NO, nil, [NSError errorWithDomain:@"MeoTaskUI" code:2
+                                               userInfo:@{ NSLocalizedDescriptionKey: @"配方不存在" }]);
+        }
+        return;
+    }
+    [self setVisible:YES animated:YES];
+    [self presentPageRecipe:recipeId autoSend:autoSend];
+    if (completion) {
+        completion(YES, [NSString stringWithFormat:@"已触发配方「%@」", r.title.length ? r.title : recipeId], nil);
+    }
+}
+
+- (void)taskUIHostOpenURLString:(NSString *)urlString
+                     foreground:(BOOL)foreground
+                     completion:(void (^)(BOOL, NSString *, NSError *))completion {
+    NSURL *url = [NSURL URLWithString:urlString ?: @""];
+    if (!url || (![[url.scheme lowercaseString] isEqualToString:@"http"] &&
+                 ![[url.scheme lowercaseString] isEqualToString:@"https"])) {
+        if (completion) {
+            completion(NO, nil, [NSError errorWithDomain:@"MeoTaskUI" code:3
+                                               userInfo:@{ NSLocalizedDescriptionKey: @"无效 URL" }]);
+        }
+        return;
+    }
+    AppDelegate *app = (AppDelegate *)NSApp.delegate;
+    BrowserWindowController *wc = [app keyBrowserWindowController];
+    if (!wc) wc = [app createBrowserWindowWithSession:nil];
+    if (foreground) {
+        [wc showWindow:nil];
+        [wc.window makeKeyAndOrderFront:nil];
+    }
+    [wc openURLsFromExternalSource:@[ url ]];
+    if (completion) {
+        completion(YES, [NSString stringWithFormat:@"已打开 %@", url.host ?: urlString], nil);
+    }
+}
+
+- (void)taskUIHostRevealTasksPanel {
+    [self setVisible:YES animated:YES];
+    [self expandIfCollapsed];
+    [self tasksClicked:nil];
+}
+
 - (void)applySkillsPopoverSize:(NSSize)size {
     if (!self.skillsPopover) return;
     self.skillsPopover.contentSize = size;
@@ -2275,6 +2426,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)skillsClicked:(id)sender {
     (void)sender;
     [self.historyPopover performClose:nil];
+    [self.tasksPopover performClose:nil];
     [self ensureSkillsPopover];
     if (self.skillsPopover.shown) {
         [self.skillsPopover performClose:nil];
@@ -2356,6 +2508,7 @@ static BOOL MeoAIAssistantPasteboardLooksLikeImage(NSPasteboard *pb) {
 - (void)historyClicked:(id)sender {
     (void)sender;
     [self.skillsPopover performClose:nil];
+    [self.tasksPopover performClose:nil];
     [self ensureHistoryPopover];
     if (self.historyPopover.shown) {
         [self.historyPopover performClose:nil];

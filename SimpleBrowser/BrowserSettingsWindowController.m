@@ -14,6 +14,8 @@
 #import "BrowserTranslationPreferences.h"
 #import "BrowserAIAssistantPreferences.h"
 #import "MeoSkillMarketCatalog.h"
+#import "MeoTaskStore.h"
+#import "MeoTaskNotifier.h"
 #import "AppDelegate.h"
 #import "BrowserWindowController.h"
 #import "ServerSyncSettings.h"
@@ -115,6 +117,11 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 @property (nonatomic, strong) NSButton *skillsMarketOpenSkillHubButton;
 @property (nonatomic, strong) NSButton *skillsMarketTestButton;
 @property (nonatomic, strong) NSTextField *skillsMarketStatusLabel;
+@property (nonatomic, strong) NSButton *tasksChannelMacOSCheckbox;
+@property (nonatomic, strong) NSButton *tasksChannelInAppCheckbox;
+@property (nonatomic, strong) NSButton *tasksChannelCompanionCheckbox;
+@property (nonatomic, strong) NSButton *tasksChannelTestButton;
+@property (nonatomic, strong) NSTextField *tasksChannelStatusLabel;
 @end
 
 @implementation BrowserSettingsWindowController
@@ -750,6 +757,26 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         @"默认使用随包「Meo 精选」，不访问闭源平台。团队可切换到自建 Skill Base / SkillHub（ginuim/skill-base 兼容 /api/v1）。"
         @"skillhub.cn 仅作网页发现入口，安装仍走 Meo 校验管道。"];
 
+    NSTextField *tasksCaption = [self makeCaption:@"计划任务 · 提醒渠道"];
+    self.tasksChannelMacOSCheckbox = [NSButton checkboxWithTitle:@"macOS 系统通知"
+                                                          target:self
+                                                          action:@selector(tasksChannelChanged:)];
+    self.tasksChannelInAppCheckbox = [NSButton checkboxWithTitle:@"AI 侧栏内提示"
+                                                          target:self
+                                                          action:@selector(tasksChannelChanged:)];
+    self.tasksChannelCompanionCheckbox = [NSButton checkboxWithTitle:@"Companion 推送到手机"
+                                                              target:self
+                                                              action:@selector(tasksChannelChanged:)];
+    self.tasksChannelTestButton = [NSButton buttonWithTitle:@"测试发送"
+                                                     target:self
+                                                     action:@selector(tasksChannelTestClicked:)];
+    self.tasksChannelTestButton.bezelStyle = NSBezelStyleRounded;
+    self.tasksChannelStatusLabel = [NSTextField labelWithString:@""];
+    self.tasksChannelStatusLabel.font = [NSFont systemFontOfSize:12];
+    self.tasksChannelStatusLabel.textColor = NSColor.secondaryLabelColor;
+    NSTextField *tasksHint = [self makeHint:
+        @"单次提醒会双写系统通知闹钟（App 未运行也能响）。Companion 需手机已配对且在线；失败不重试轰炸。"];
+
     [self addTabNamed:@"AI 助手"
            identifier:BrowserSettingsTabAIAssistant
                 views:@[
@@ -759,11 +786,19 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
                     skillsActionRow,
                     self.skillsMarketStatusLabel,
                     self.skillsMarketHintLabel,
+                    tasksCaption,
+                    self.tasksChannelMacOSCheckbox,
+                    self.tasksChannelInAppCheckbox,
+                    self.tasksChannelCompanionCheckbox,
+                    self.tasksChannelTestButton,
+                    self.tasksChannelStatusLabel,
+                    tasksHint,
                 ]
             toTabView:self.tabView
-           widthViews:@[self.skillsMarketHintLabel, self.skillsMarketStatusLabel]];
+           widthViews:@[self.skillsMarketHintLabel, self.skillsMarketStatusLabel, tasksHint, self.tasksChannelStatusLabel]];
 
     [self refreshSkillsMarketUI];
+    [self refreshTasksChannelUI];
 
     NSView *contentView = self.window.contentView;
     [contentView addSubview:self.tabView];
@@ -1537,6 +1572,33 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     (void)sender;
     NSURL *url = [NSURL URLWithString:@"https://www.skillhub.cn/"];
     if (url) [[NSWorkspace sharedWorkspace] openURL:url];
+}
+
+- (void)refreshTasksChannelUI {
+    if (!self.tasksChannelMacOSCheckbox) return;
+    MeoTaskStore *store = MeoTaskStore.sharedStore;
+    self.tasksChannelMacOSCheckbox.state = store.channelMacOSEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.tasksChannelInAppCheckbox.state = store.channelInAppEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.tasksChannelCompanionCheckbox.state = store.channelCompanionEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)tasksChannelChanged:(id)sender {
+    (void)sender;
+    MeoTaskStore *store = MeoTaskStore.sharedStore;
+    store.channelMacOSEnabled = self.tasksChannelMacOSCheckbox.state == NSControlStateValueOn;
+    store.channelInAppEnabled = self.tasksChannelInAppCheckbox.state == NSControlStateValueOn;
+    store.channelCompanionEnabled = self.tasksChannelCompanionCheckbox.state == NSControlStateValueOn;
+    self.tasksChannelStatusLabel.stringValue = @"已保存";
+}
+
+- (void)tasksChannelTestClicked:(id)sender {
+    (void)sender;
+    [self tasksChannelChanged:nil];
+    self.tasksChannelStatusLabel.stringValue = @"正在发送…";
+    __weak typeof(self) weakSelf = self;
+    [MeoTaskNotifier.sharedNotifier sendTestNotificationWithCompletion:^(NSString *status) {
+        weakSelf.tasksChannelStatusLabel.stringValue = status ?: @"";
+    }];
 }
 
 - (void)refreshTransparentModeColorUI {

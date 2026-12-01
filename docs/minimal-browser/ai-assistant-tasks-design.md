@@ -264,37 +264,38 @@ macOS App **无强制后台保活**。推荐策略：
 
 ### TK-0 — 地基（约 2～3 日）
 
-- 模型 `MeoTask` / `MeoTaskRun` / `MeoTaskChannel` + Store  
-- Scheduler（App 内到期）+ Runner 框架  
-- 面板骨架：列表 / 启用 / 立即运行 / 最近运行  
-- Handler：`reminder` + 渠道：`inapp` + `macos`  
-- 竖栏接通（去掉占位）
+- [x] 模型 `MeoTask` / `MeoTaskRun` + Store  
+- [x] Scheduler（App 内到期）+ Runner 框架  
+- [x] 面板骨架：列表 / 启用 / 立即运行 / 最近运行 / 新建提醒  
+- [x] Handler：`reminder` + 渠道：`inapp` + `macos`  
+- [x] 竖栏接通（去掉占位）
 
 **验收**：创建单次提醒 → 到点系统通知 + 面板日志。
 
 ### TK-1 — 循环与爬虫（约 3～5 日）
 
-- `interval` / `daily` / `weekly` + 生效窗口 + misfire  
-- Handler：`scraper.run`（接现有 Engine）  
-- Scraper「加入计划任务」  
-- 失败重试 + 成功/失败分渠道  
+- [x] `interval` / `daily` / `weekly` + 生效窗口 + misfire  
+- [x] Handler：`scraper.run`（经 `BrowserScraperFeedService runScrapeRecipeID:`）  
+- [x] Scraper「加入计划任务」  
+- [x] 失败重试（`retryMax` / `retryBackoffSec`）+ 成功/失败分渠道（macos / inapp；Companion 仍 TK-2）  
 
-**验收**：工作日定时爬一轮；失败 Companion/本机可收到。
+**验收**：工作日定时爬一轮；失败本机通知可收到（Companion 待 TK-2）。
 
 ### TK-2 — AI 与渠道完善（约 2～4 日）
 
-- `skill.run` / `recipe.run` / `tab.open`  
-- Companion 渠道正式接入 + 渠道管理 UI + 测试发送  
-- 提醒类双写 `UNNotification` 触发器  
-- 深链 `meobrowser://tasks?...`
+- [x] `skill.run` / `recipe.run` / `tab.open`（经 `MeoTaskUIBridge`）  
+- [x] Companion 渠道（`mac_notification`）+ 面板/设置渠道管理 + 测试发送  
+- [x] 提醒类双写 `UNCalendarNotificationTrigger`  
+- [x] 深链 `meobrowser://tasks?id=…`
 
 ### TK-3 — 打磨（后续）
 
-- 与 Scraper 旧 interval 迁移/合并  
-- 运行日历视图、统计分析  
-- Server Sync 可选同步任务定义  
-- 高级 cron、composite 步骤  
-- （若需要）受控 webhook  
+- [x] 与 Scraper 旧 interval 迁移/合并（Tasks 权威；保存时 `syncIntervalToPlanTasks`；默认卸载 LaunchAgent；侧栏显示「本配方已有任务」；可更新已有）  
+- [x] 面板轻量统计（近 N 次成功/失败）  
+- [ ] 运行日历视图（延后）  
+- [ ] Server Sync 可选同步任务定义（延后）  
+- [ ] 高级 cron、composite 步骤（延后）  
+- [ ] （若需要）受控 webhook（延后）  
 
 ---
 
@@ -337,14 +338,11 @@ macOS App **无强制后台保活**。推荐策略：
 
 ---
 
-## 12. 确认清单
+## 12. 确认与落地
 
-请确认或勾改后开工：
+已确认按推荐推进：**TK-0 → TK-1 → TK-2**；Companion 放 TK-2；Scraper interval 后续迁入；面板 Popover。
 
-1. 是否同意 **TK-0 → TK-1 → TK-2** 分期？  
-2. 首期是否必须含 **Companion 渠道**，还是 TK-0 仅 macos+inapp？  
-3. Scraper 现有 interval：**迁移到 Tasks** 还是 **短期双轨**？  
-4. 任务面板：仅 Popover，还是要可钉在侧栏主栏一页？  
-5. 是否需要登录启动 / 「保持运行」引导文案？  
-
-确认后按 TK-0 开工，并回写 `ai-assistant-development-plan.md` Phase 条目。
+- TK-0：**已完成**（竖栏「计划任务」可用：新建提醒、启用/运行/删除、macos + inapp 通知、最近运行审计）
+- TK-1：**已完成**（循环调度 + `scraper.run` + Scraper「加入计划任务」+ 失败重试）
+- TK-2：**已完成**（skill/recipe/tab.open、Companion `mac_notification`、提醒双写闹钟、`meobrowser://tasks`）
+- TK-3：**MVP 已完成**（Scraper→Tasks 同步权威时钟 + 已有任务提示 + 运行摘要；日历/Sync/cron 延后）

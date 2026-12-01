@@ -190,6 +190,19 @@ BROWSER_SOURCES := $(BROWSER_SRC_DIR)/main.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/Skills/MeoSkillRecipeBridge.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/Skills/MeoSkillRecommender.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/Skills/BrowserAIAssistantSkillsPanel.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTask.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskRun.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskStore.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskReminderHandler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskScraperHandler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskSkillHandler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskRecipeHandler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskTabOpenHandler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskUIBridge.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskNotifier.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskRunner.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/MeoTaskScheduler.m \
+                   $(BROWSER_SRC_DIR)/AIAssistant/Tasks/BrowserAIAssistantTasksPanel.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/PageContext/AIPageContextBundle.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/PageContext/AIPageContextResource.m \
                    $(BROWSER_SRC_DIR)/AIAssistant/PageContext/AIPageContextStore.m \
@@ -311,7 +324,7 @@ BROWSER_INJECT_CFLAGS := -DMEO_ENABLE_INJECTION=1
 BROWSER_INJECT_LDFLAGS := -Xlinker -interposable
 endif
 
-BROWSER_CFLAGS := -Wall -Wextra $(BROWSER_OPT) -fobjc-arc $(BROWSER_INJECT_CFLAGS) -DMEO_ENABLE_PRIVATE_INSPECTOR_SHOW=$(MEO_ENABLE_PRIVATE_INSPECTOR_SHOW) -I$(BROWSER_SRC_DIR) -I$(BROWSER_SRC_DIR)/Tabs -I$(BROWSER_SRC_DIR)/ChromeActions -I$(BROWSER_SRC_DIR)/AfkMode -I$(BROWSER_SRC_DIR)/PresentationFullscreen -I$(BROWSER_SRC_DIR)/AutoScroll -I$(BROWSER_SRC_DIR)/WindowLayout -I$(BROWSER_SRC_DIR)/SplitView -I$(BROWSER_SRC_DIR)/TransparentMode -I$(BROWSER_SRC_DIR)/NewTab -I$(BROWSER_SRC_DIR)/AddressBar -I$(BROWSER_SRC_DIR)/Downloads -I$(BROWSER_SRC_DIR)/History -I$(BROWSER_SRC_DIR)/PagePack -I$(BROWSER_SRC_DIR)/Scraper -I$(BROWSER_SRC_DIR)/AIBridge -I$(BROWSER_SRC_DIR)/AIAssistant -I$(BROWSER_SRC_DIR)/AIAssistant/PageContext -I$(BROWSER_SRC_DIR)/AIAssistant/Skills -I$(BROWSER_SRC_DIR)/FindInPage -I$(BROWSER_SRC_DIR)/TabOverview -I$(BROWSER_SRC_DIR)/Favicon -I$(BROWSER_SRC_DIR)/LoginAssist -I$(BROWSER_SRC_DIR)/LoginAssist/FormMemo -I$(BROWSER_SRC_DIR)/LoginAssist/AssistSidebar -I$(BROWSER_SRC_DIR)/LoginAssist/Companion -I$(BROWSER_SRC_DIR)/CaptchaAssist -I$(BROWSER_SRC_DIR)/Security -I$(BROWSER_SRC_DIR)/Privacy -I$(BROWSER_SRC_DIR)/Developer -I$(BROWSER_SRC_DIR)/Navigation -I$(BROWSER_SRC_DIR)/Feed -I$(BROWSER_SRC_DIR)/SyncCore -I$(BROWSER_SRC_DIR)/ServerSync -I$(BROWSER_SRC_DIR)/Translation -I$(SBKIT_DIR)
+BROWSER_CFLAGS := -Wall -Wextra $(BROWSER_OPT) -fobjc-arc $(BROWSER_INJECT_CFLAGS) -DMEO_ENABLE_PRIVATE_INSPECTOR_SHOW=$(MEO_ENABLE_PRIVATE_INSPECTOR_SHOW) -I$(BROWSER_SRC_DIR) -I$(BROWSER_SRC_DIR)/Tabs -I$(BROWSER_SRC_DIR)/ChromeActions -I$(BROWSER_SRC_DIR)/AfkMode -I$(BROWSER_SRC_DIR)/PresentationFullscreen -I$(BROWSER_SRC_DIR)/AutoScroll -I$(BROWSER_SRC_DIR)/WindowLayout -I$(BROWSER_SRC_DIR)/SplitView -I$(BROWSER_SRC_DIR)/TransparentMode -I$(BROWSER_SRC_DIR)/NewTab -I$(BROWSER_SRC_DIR)/AddressBar -I$(BROWSER_SRC_DIR)/Downloads -I$(BROWSER_SRC_DIR)/History -I$(BROWSER_SRC_DIR)/PagePack -I$(BROWSER_SRC_DIR)/Scraper -I$(BROWSER_SRC_DIR)/AIBridge -I$(BROWSER_SRC_DIR)/AIAssistant -I$(BROWSER_SRC_DIR)/AIAssistant/PageContext -I$(BROWSER_SRC_DIR)/AIAssistant/Skills -I$(BROWSER_SRC_DIR)/AIAssistant/Tasks -I$(BROWSER_SRC_DIR)/FindInPage -I$(BROWSER_SRC_DIR)/TabOverview -I$(BROWSER_SRC_DIR)/Favicon -I$(BROWSER_SRC_DIR)/LoginAssist -I$(BROWSER_SRC_DIR)/LoginAssist/FormMemo -I$(BROWSER_SRC_DIR)/LoginAssist/AssistSidebar -I$(BROWSER_SRC_DIR)/LoginAssist/Companion -I$(BROWSER_SRC_DIR)/CaptchaAssist -I$(BROWSER_SRC_DIR)/Security -I$(BROWSER_SRC_DIR)/Privacy -I$(BROWSER_SRC_DIR)/Developer -I$(BROWSER_SRC_DIR)/Navigation -I$(BROWSER_SRC_DIR)/Feed -I$(BROWSER_SRC_DIR)/SyncCore -I$(BROWSER_SRC_DIR)/ServerSync -I$(BROWSER_SRC_DIR)/Translation -I$(SBKIT_DIR)
 LDFLAGS := -framework Cocoa -framework Foundation
 BROWSER_LDFLAGS := -framework Cocoa -framework Foundation -framework WebKit -framework QuartzCore -framework ImageIO -framework Security -framework AuthenticationServices -framework Network -framework UserNotifications -framework CoreLocation -framework UniformTypeIdentifiers $(BROWSER_INJECT_LDFLAGS)
 

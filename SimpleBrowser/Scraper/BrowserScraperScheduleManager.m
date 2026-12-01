@@ -1,4 +1,7 @@
 #import "BrowserScraperScheduleManager.h"
+#import "MeoTask.h"
+#import "MeoTaskStore.h"
+#import "MeoTaskNotifier.h"
 #import <AppKit/AppKit.h>
 
 @implementation BrowserScraperScheduleManager
@@ -34,6 +37,7 @@
 
 - (BOOL)unloadScheduleForRecipeID:(NSString *)recipeID label:(NSString *)label error:(NSError **)error {
     (void)recipeID;
+    (void)error;
     NSString *lab = label.length > 0 ? label : [NSString stringWithFormat:@"com.example.MeoBrowser.scrape.%@", recipeID];
     NSString *plist = [self plistPathForLabel:lab];
     NSTask *bootout = [[NSTask alloc] init];
@@ -45,6 +49,81 @@
     [bootout waitUntilExit];
     [[NSFileManager defaultManager] removeItemAtPath:plist error:nil];
     return YES;
+}
+
+- (nullable MeoTask *)existingSyncedIntervalTaskForRecipeId:(NSString *)recipeId {
+    for (MeoTask *t in [MeoTaskStore.sharedStore scraperTasksForRecipeId:recipeId]) {
+        if ([t.scheduleKind isEqualToString:MeoTaskScheduleInterval]) {
+            id synced = t.payload[@"syncedFromScraperSchedule"];
+            if (synced == nil || [synced boolValue]) return t;
+        }
+    }
+    // 无标记时仍复用第一条 interval 爬虫任务，避免重复
+    for (MeoTask *t in [MeoTaskStore.sharedStore scraperTasksForRecipeId:recipeId]) {
+        if ([t.scheduleKind isEqualToString:MeoTaskScheduleInterval]) return t;
+    }
+    return nil;
+}
+
+- (MeoTask *)syncIntervalToPlanTasksForRecipe:(BrowserScraperRecipe *)recipe
+                            keepLaunchAgent:(BOOL)keepLaunchAgent
+                                      error:(NSError *__autoreleasing *)error {
+    if (recipe.recipeID.length == 0) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"BrowserScraper" code:41
+                                     userInfo:@{ NSLocalizedDescriptionKey: @"策略尚未保存" }];
+        }
+        return nil;
+    }
+
+    NSString *label = recipe.schedule.launchAgentLabel;
+    if (label.length == 0) {
+        label = [NSString stringWithFormat:@"com.example.MeoBrowser.scrape.%@", recipe.recipeID];
+        recipe.schedule.launchAgentLabel = label;
+    }
+
+    MeoTask *task = [self existingSyncedIntervalTaskForRecipeId:recipe.recipeID];
+    if (!recipe.schedule.enabled) {
+        if (task && task.enabled) {
+            [MeoTaskStore.sharedStore setEnabled:NO forTaskId:task.taskId];
+        }
+        if (!keepLaunchAgent) {
+            [self unloadScheduleForRecipeID:recipe.recipeID label:label error:nil];
+        }
+        return task;
+    }
+
+    NSInteger mins = MAX(1, recipe.schedule.intervalMinutes);
+    if (!task) {
+        task = [MeoTask scraperTaskWithRecipeId:recipe.recipeID
+                                    recipeTitle:recipe.name
+                                   scheduleKind:MeoTaskScheduleInterval
+                                    intervalMin:mins
+                                     timesOfDay:nil
+                                       weekdays:nil];
+    } else {
+        task.intervalSec = MAX(60, mins * 60);
+        task.scheduleKind = MeoTaskScheduleInterval;
+        task.enabled = YES;
+        task.title = [NSString stringWithFormat:@"爬虫：%@", recipe.name.length ? recipe.name : recipe.recipeID];
+        task.nextRunAt = [task computeNextRunAfter:[NSDate date]];
+        task.updatedAt = [NSDate date];
+    }
+    NSMutableDictionary *payload = [task.payload mutableCopy] ?: [NSMutableDictionary dictionary];
+    payload[@"recipeId"] = recipe.recipeID;
+    payload[@"syncedFromScraperSchedule"] = @YES;
+    task.payload = payload;
+    task.channelIds = MeoTaskStore.sharedStore.defaultSuccessChannelIds;
+
+    if (![MeoTaskStore.sharedStore saveTask:task error:error]) return nil;
+    [MeoTaskNotifier.sharedNotifier requestMacOSAuthorizationIfNeeded];
+
+    if (keepLaunchAgent) {
+        if (![self applyScheduleForRecipe:recipe error:error]) return nil;
+    } else {
+        [self unloadScheduleForRecipeID:recipe.recipeID label:label error:nil];
+    }
+    return task;
 }
 
 - (BOOL)applyScheduleForRecipe:(BrowserScraperRecipe *)recipe error:(NSError **)error {

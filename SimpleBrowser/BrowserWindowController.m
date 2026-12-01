@@ -61,6 +61,8 @@
 #import "AIAssistantSessionStore.h"
 #import "BrowserAIAssistantSidebarController.h"
 #import "BrowserAIAssistantPrompts.h"
+#import "MeoTaskUIBridge.h"
+#import "MeoTaskNotifier.h"
 #import "AIPageContextRecipe.h"
 #import "AIPageContextRecipeStore.h"
 #import "AIPageContextStore.h"
@@ -5821,12 +5823,32 @@ didRequestTransferTabID:(NSUUID *)tabID
 
     // meobrowser://ai?action=summarize|ask|outline|…
     // meobrowser://open?url=https://…
+    // meobrowser://tasks?id=task_… | meobrowser://tasks?action=open
     if ([host isEqualToString:@"open"] || [url.path isEqualToString:@"/open"]) {
         NSString *target = q[@"url"];
         if (target.length) {
             NSURL *web = [NSURL URLWithString:target];
             if (web) [self openAcceptedURLsInBrowser:@[web]];
         }
+        return YES;
+    }
+    if ([host isEqualToString:@"tasks"] || [url.path hasPrefix:@"/tasks"]) {
+        [self.trailingSidebarSlot setAIAssistantVisible:YES animated:YES];
+        [self.aiAssistantSidebarController reloadUI];
+        [MeoTaskUIBridge.sharedBridge revealTasksPanel];
+        NSString *tid = q[@"id"];
+        if (tid.length) {
+            // 面板打开后 tip 提示定位任务
+            [[NSNotificationCenter defaultCenter] postNotificationName:MeoTaskInAppNotifyNotification
+                                                                object:nil
+                                                              userInfo:@{
+                MeoTaskInAppNotifyTitleKey: @"计划任务",
+                MeoTaskInAppNotifyBodyKey: [NSString stringWithFormat:@"已打开任务 %@", tid],
+                MeoTaskInAppNotifyTaskIdKey: tid,
+            }];
+        }
+        [self updateAIAssistantButtonAppearance];
+        [self.chromeActionsView setOn:YES forItemID:BrowserChromeActionAIAssistantID];
         return YES;
     }
 

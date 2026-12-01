@@ -421,6 +421,9 @@ class CompanionConnectionService : Service() {
             "open_url" -> {
                 handleInboundOpenUrl(json)
             }
+            "mac_notification" -> {
+                handleInboundMacNotification(json)
+            }
             "phone_notification_ok" -> {
                 val id = json.optString("id")
                 CompanionSession.lastSmsEvent =
@@ -524,6 +527,67 @@ class CompanionConnectionService : Service() {
         updateNotification("Mac 发来链接")
     }
 
+    private fun handleInboundMacNotification(json: JSONObject) {
+        val token = json.optString("deviceToken")
+        val localToken = prefs.deviceToken
+        if (localToken.isNullOrBlank() || token != localToken) {
+            sendOpenUrlError("unauthorized")
+            return
+        }
+        val title = json.optString("title").trim().ifBlank { getString(R.string.app_name) }
+        val body = json.optString("body").trim()
+        val taskId = json.optString("taskId")
+        try {
+            client.send(
+                JSONObject().apply {
+                    put("v", 1)
+                    put("type", "mac_notification_ok")
+                    if (taskId.isNotBlank()) put("taskId", taskId)
+                }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "send mac_notification_ok failed", e)
+        }
+        showMacTaskNotification(title, body)
+        CompanionSession.lastSmsEvent = "Mac 计划任务：$title"
+        CompanionSession.notifyStatus()
+    }
+
+    private fun showMacTaskNotification(title: String, body: String) {
+        ensureMacTaskChannel()
+        val openIntent = Intent(this, BrowserActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val open = PendingIntent.getActivity(
+            this,
+            macTaskNotifSeq.incrementAndGet(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(this, MAC_TASK_CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(body.ifBlank { "计划任务" })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { title }))
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(MAC_TASK_NOTIF_BASE + (macTaskNotifSeq.get() % 1000), n)
+    }
+
+    private fun ensureMacTaskChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            MAC_TASK_CHANNEL_ID,
+            "Mac 计划任务",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        nm.createNotificationChannel(channel)
+    }
+
     private fun sendOpenUrlError(message: String) {
         try {
             if (!client.isConnected) return
@@ -615,7 +679,10 @@ class CompanionConnectionService : Service() {
     companion object {
         private const val TAG = "MeoCompanionSvc"
         private const val CHANNEL_ID = "meo_companion"
+        private const val MAC_TASK_CHANNEL_ID = "meo_mac_task"
         private const val NOTIF_ID = 42
+        private const val MAC_TASK_NOTIF_BASE = 4200
+        private val macTaskNotifSeq = AtomicInteger(0)
         const val ACTION_CONNECT = "com.meobrowser.companion.CONNECT"
         const val ACTION_DISCONNECT = "com.meobrowser.companion.DISCONNECT"
         const val ACTION_SEND_OTP = "com.meobrowser.companion.SEND_OTP"

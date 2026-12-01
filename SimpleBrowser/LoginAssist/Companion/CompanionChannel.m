@@ -363,6 +363,10 @@ NSString * const CompanionOpenURLToPhoneURLKey = @"url";
         [self handleOpenURLToPhoneOK:json];
         return;
     }
+    if ([type isEqualToString:@"mac_notification_ok"]) {
+        // 手机已展示，无需额外处理
+        return;
+    }
     if ([type hasPrefix:@"sync_"]) {
         [self handleSyncMessage:json connectionID:connectionID server:server];
         return;
@@ -675,6 +679,42 @@ NSString * const CompanionOpenURLToPhoneURLKey = @"url";
     if (trimmedTitle.length > 0) {
         json[@"title"] = trimmedTitle;
     }
+    for (NSString *connectionID in [self.activeConnectionIDs copy]) {
+        [self.server sendJSON:json toConnectionID:connectionID];
+    }
+    return YES;
+}
+
+- (BOOL)sendMacNotificationTitle:(NSString *)title
+                            body:(NSString *)body
+                          taskId:(NSString *)taskId {
+    if (self.state != CompanionChannelStateConnected || self.activeConnectionIDs.count == 0) {
+        return NO;
+    }
+    NSString *trimmedTitle = [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmedTitle.length == 0) {
+        return NO;
+    }
+    if (trimmedTitle.length > 120) {
+        trimmedTitle = [trimmedTitle substringToIndex:120];
+    }
+    NSString *trimmedBody = [body stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if (trimmedBody.length > 500) {
+        trimmedBody = [trimmedBody substringToIndex:500];
+    }
+    NSString *deviceToken = [self resolvedDeviceToken];
+    if (deviceToken.length == 0) {
+        return NO;
+    }
+    NSMutableDictionary *json = [@{
+        @"v": @1,
+        @"type": @"mac_notification",
+        @"deviceToken": deviceToken,
+        @"title": trimmedTitle,
+        @"body": trimmedBody,
+        @"ts": @((NSInteger)[[NSDate date] timeIntervalSince1970]),
+    } mutableCopy];
+    if (taskId.length) json[@"taskId"] = taskId;
     for (NSString *connectionID in [self.activeConnectionIDs copy]) {
         [self.server sendJSON:json toConnectionID:connectionID];
     }

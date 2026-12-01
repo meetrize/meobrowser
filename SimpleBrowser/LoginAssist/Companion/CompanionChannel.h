@@ -69,6 +69,11 @@ extern NSString * const CompanionOpenURLToPhoneURLKey;
 /// 将当前页 URL 推到已连接手机新开标签。仅允许 http/https；未连接或参数非法返回 NO。
 - (BOOL)sendOpenURLToPhone:(NSURL *)url title:(nullable NSString *)title;
 
+/// 向已连接手机推送一条本地通知（计划任务等）。未连接或未授权返回 NO。
+- (BOOL)sendMacNotificationTitle:(NSString *)title
+                            body:(nullable NSString *)body
+                          taskId:(nullable NSString *)taskId;
+
 /// 已配对且未连接时：浏览 `_meocompanion._tcp` 并向手机发 `invite`。
 - (void)invitePairedPhones;
 

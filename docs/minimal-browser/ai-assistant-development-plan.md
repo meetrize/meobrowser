@@ -56,6 +56,18 @@
 左侧竖栏「技能」从占位升级为：常用面板 + 开源/国产市场安装。  
 方案见 [ai-assistant-skills-upgrade-plan.md](ai-assistant-skills-upgrade-plan.md)（SK-0～SK-4）。
 
+## Phase F — 计划任务（Tasks）
+
+左侧竖栏「任务」：定时/循环执行提醒、爬虫、Skill 等，并管理提醒渠道。  
+方案见 [ai-assistant-tasks-design.md](ai-assistant-tasks-design.md)。
+
+| ID | 项 | 状态 |
+|----|-----|------|
+| TK-0 | 模型/调度/面板 + 提醒 + macos/inapp | **已完成** |
+| TK-1 | 循环调度 + 爬虫任务 | **已完成** |
+| TK-2 | Skill/配方/开页 + Companion 渠道 | **已完成** |
+| TK-3 | Scraper 定时迁入 Tasks + 轻量统计 | **MVP 已完成** |
+
 ---
 
 ## 验收（A）
