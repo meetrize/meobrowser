@@ -477,7 +477,9 @@
         @"销量数字": @[ @{ @"op": @"regex", @"pattern": @"(\\d+(?:\\.\\d+)?)", @"group": @1 }, @{ @"op": @"number", @"style": @"integer" } ],
         @"相对时间→时间戳": @[ @{ @"op": @"relTime", @"unit": @"s" } ],
         @"去空白": @[ @{ @"op": @"trim" }, @{ @"op": @"collapseSpace" } ],
+        // 仅适用于协议相对 //cdn/...；路径相对 /world/... 请用「相对链接转绝对」
         @"补全https": @[ @{ @"op": @"concat", @"parts": @[ @{ @"op": @"const", @"value": @"https:" }, @{ @"op": @"raw" } ] } ],
+        @"相对链接转绝对": @[ @{ @"op": @"absUrl" } ],
     };
 }
 
@@ -599,9 +601,9 @@
            @"example": @"1720000000 → \"2024-...\"" },
 
         @{ @"op": @"absUrl", @"title": @"绝对 URL", @"group": @"URL",
-           @"help": @"相对链接转绝对地址。可用 base，否则用当前页 URL。",
-           @"usage": @"{\"op\":\"absUrl\"}\n{\"op\":\"absUrl\",\"base\":\"https://www.jd.com/\"}",
-           @"example": @"\"//item.jd.com/1.html\" → \"https://item.jd.com/1.html\"" },
+           @"help": @"把 /path 或 //host/path 转成绝对地址。优先用步骤里的 base，否则用当前页 / 策略 startURL。JSON 接口模式在 absoluteURLs=YES 时抽取阶段已自动补全，一般不必再加本步骤。",
+           @"usage": @"{\"op\":\"absUrl\"}\n{\"op\":\"absUrl\",\"base\":\"https://www.reuters.com/\"}",
+           @"example": @"\"/world/foo-2026-12-01/\" → \"https://www.reuters.com/world/foo-2026-12-01/\"" },
         @{ @"op": @"stripTags", @"title": @"去 HTML 标签", @"group": @"URL",
            @"help": @"去掉 HTML 标签，保留文本。",
            @"usage": @"{\"op\":\"stripTags\"}",

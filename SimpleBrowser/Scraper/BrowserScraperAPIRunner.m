@@ -10,6 +10,7 @@
 @property (nonatomic, assign) NSInteger pageIndex;
 @property (nonatomic, assign) NSInteger maxPages;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *mutableRows;
+@property (nonatomic, strong) NSMutableArray<NSDictionary *> *mutableRawRows;
 @property (nonatomic, strong) NSMutableSet<NSString *> *seenKeys;
 @end
 
@@ -19,6 +20,7 @@
     self = [super init];
     if (self) {
         _mutableRows = [NSMutableArray array];
+        _mutableRawRows = [NSMutableArray array];
         _seenKeys = [NSMutableSet set];
     }
     return self;
@@ -26,6 +28,10 @@
 
 - (NSArray<NSDictionary *> *)previewRows {
     return [self.mutableRows copy];
+}
+
+- (NSArray<NSDictionary *> *)previewRawRows {
+    return [self.mutableRawRows copy];
 }
 
 - (void)log:(NSString *)line {
@@ -72,6 +78,7 @@
     self.running = YES;
     self.pageIndex = 0;
     [self.mutableRows removeAllObjects];
+    [self.mutableRawRows removeAllObjects];
     [self.seenKeys removeAllObjects];
 
     NSInteger pages = MAX(1, recipe.pagination.maxPages);
@@ -120,33 +127,40 @@
             return;
         }
         NSError *parseErr = nil;
-        NSArray<NSDictionary *> *pageRows = [[strongSelf class] rowsFromJSONBody:body
-                                                                         recipe:strongSelf.recipe
-                                                                          error:&parseErr];
+        NSArray<NSDictionary *> *rawPage = [[strongSelf class] rawRowsFromJSONBody:body
+                                                                           recipe:strongSelf.recipe
+                                                                            error:&parseErr];
         if (parseErr) {
             [strongSelf finishWithError:parseErr];
             return;
         }
-        if (pageRows.count == 0) {
+        if (rawPage.count == 0) {
             [strongSelf log:@"本页无数据，结束翻页"];
             [strongSelf finishWithError:nil];
             return;
         }
-
+        BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
+        txCtx.baseURL = [[strongSelf class] absolutizeBaseURLForRecipe:strongSelf.recipe];
         NSMutableArray *accepted = [NSMutableArray array];
-        for (NSDictionary *row in pageRows) {
+        NSMutableArray *acceptedRaw = [NSMutableArray array];
+        for (NSDictionary *rawRow in rawPage) {
             if (strongSelf.recipe.pagination.maxRows > 0 &&
                 (NSInteger)strongSelf.mutableRows.count + (NSInteger)accepted.count >= strongSelf.recipe.pagination.maxRows) {
                 break;
             }
+            NSDictionary *row = [BrowserScraperValueTransform normalizeRow:rawRow
+                                                                   fields:strongSelf.recipe.fields
+                                                                  context:txCtx];
             NSString *key = [strongSelf dedupeKeyForRow:row];
             if (key.length && [strongSelf.seenKeys containsObject:key]) continue;
             if (key.length) [strongSelf.seenKeys addObject:key];
             if (strongSelf.recipe.dropEmptyRows && ![strongSelf rowHasContent:row]) continue;
             [accepted addObject:row];
+            [acceptedRaw addObject:rawRow];
         }
         if (accepted.count) {
             [strongSelf.mutableRows addObjectsFromArray:accepted];
+            [strongSelf.mutableRawRows addObjectsFromArray:acceptedRaw];
             if ([strongSelf.delegate respondsToSelector:@selector(scraperAPIRunner:didAppendRows:totalRows:page:)]) {
                 [strongSelf.delegate scraperAPIRunner:strongSelf
                                         didAppendRows:accepted
@@ -239,7 +253,8 @@
         NSError *parseErr = nil;
         NSArray *rows = nil;
         if (status >= 200 && status < 300) {
-            rows = [self rowsFromJSONBody:body recipe:recipe error:&parseErr];
+            // 返回「原文行」（已做相对→绝对 URL）；侧栏自行跑 transforms，避免预览与处理步骤脱节。
+            rows = [self rawRowsFromJSONBody:body recipe:recipe error:&parseErr];
         }
         if (completion) completion(status, preview, rows, parseErr);
     }];
@@ -376,9 +391,48 @@
     return [v description] ?: @"";
 }
 
-+ (NSArray<NSDictionary *> *)rowsFromJSONBody:(NSString *)body
-                                       recipe:(BrowserScraperRecipe *)recipe
-                                        error:(NSError *__autoreleasing *)error {
++ (NSString *)absolutizeBaseURLForRecipe:(BrowserScraperRecipe *)recipe {
+    if (recipe.startURL.length > 0) return recipe.startURL;
+    NSString *host = recipe.match.hosts.firstObject;
+    if ([host isKindOfClass:[NSString class]] && host.length > 0) {
+        return [NSString stringWithFormat:@"https://%@/", host];
+    }
+    return @"https://www.reuters.com/";
+}
+
+/// 相对路径 / 协议相对 → 绝对 URL（对齐 DOM 模式 absoluteURLs）。
++ (NSString *)absolutizeURLString:(NSString *)value
+                              base:(NSString *)base
+                     absoluteURLs:(BOOL)absoluteURLs
+                            field:(BrowserScraperField *)field {
+    if (!absoluteURLs || value.length == 0) return value ?: @"";
+    NSString *trim = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (trim.length == 0) return @"";
+    if ([trim hasPrefix:@"http://"] || [trim hasPrefix:@"https://"] || [trim hasPrefix:@"data:"] ||
+        [trim hasPrefix:@"mailto:"] || [trim hasPrefix:@"javascript:"]) {
+        return trim;
+    }
+    BOOL looksRelative = [trim hasPrefix:@"/"] || [trim hasPrefix:@"./"] || [trim hasPrefix:@"../"] ||
+                         [trim hasPrefix:@"//"];
+    BOOL hrefLike = (field.kind == BrowserScraperFieldKindHref || field.kind == BrowserScraperFieldKindSrc);
+    NSString *col = field.name.length ? field.name : field.fieldID;
+    BOOL nameLike = [col containsString:@"链接"] || [col.lowercaseString containsString:@"url"] ||
+                    [col.lowercaseString containsString:@"link"] || [col.lowercaseString containsString:@"href"];
+    if (!looksRelative && !hrefLike && !nameLike) return trim;
+    if (base.length == 0) return trim;
+    NSURL *baseURL = [NSURL URLWithString:base];
+    if (!baseURL) return trim;
+    // 协议相对 //host/path：用 https
+    if ([trim hasPrefix:@"//"]) {
+        return [@"https:" stringByAppendingString:trim];
+    }
+    NSURL *abs = [NSURL URLWithString:trim relativeToURL:baseURL];
+    return abs.absoluteString ?: trim;
+}
+
++ (NSArray<NSDictionary *> *)rawRowsFromJSONBody:(NSString *)body
+                                          recipe:(BrowserScraperRecipe *)recipe
+                                           error:(NSError *__autoreleasing *)error {
     NSData *data = [body dataUsingEncoding:NSUTF8StringEncoding];
     if (!data.length) {
         if (error) {
@@ -399,7 +453,6 @@
     BrowserScraperAPIConfig *api = recipe.api ?: [BrowserScraperAPIConfig defaultConfig];
     id items = api.itemsPath.length ? [self valueAtPath:api.itemsPath inObject:root] : root;
     if (![items isKindOfClass:[NSArray class]]) {
-        // 单对象：包成一行
         if ([items isKindOfClass:[NSDictionary class]]) {
             items = @[ items ];
         } else {
@@ -413,7 +466,6 @@
     }
 
     NSArray *fields = recipe.fields.count ? recipe.fields : @[];
-    // 无字段时：尝试常见标题/链接键
     if (fields.count == 0) {
         BrowserScraperField *t = [BrowserScraperField fieldWithDictionary:@{
             @"id": @"title", @"name": @"标题", @"kind": @"text", @"path": @"title", @"enabled": @YES
@@ -424,8 +476,8 @@
         fields = @[ t, u ];
     }
 
-    BrowserScraperTransformContext *ctx = [BrowserScraperTransformContext defaultContext];
-    ctx.baseURL = recipe.startURL;
+    NSString *base = [self absolutizeBaseURLForRecipe:recipe];
+    BOOL absOn = recipe.absoluteURLs;
     NSMutableArray *rows = [NSMutableArray array];
     for (id item in (NSArray *)items) {
         if (![item isKindOfClass:[NSDictionary class]] && ![item isKindOfClass:[NSArray class]] &&
@@ -442,7 +494,6 @@
             } else {
                 val = item;
             }
-            // Reuters 等：canonical_url 可能嵌套在 basic / links
             if ((val == nil || val == [NSNull null]) && [item isKindOfClass:[NSDictionary class]]) {
                 if ([f.path isEqualToString:@"canonical_url"] || [col containsString:@"链接"] ||
                     [col.lowercaseString containsString:@"url"] || [col.lowercaseString containsString:@"link"]) {
@@ -459,10 +510,24 @@
                         ?: [self valueAtPath:@"basic.headline" inObject:item];
                 }
             }
-            raw[col] = [self stringFromJSONValue:val];
+            NSString *text = [self stringFromJSONValue:val];
+            raw[col] = [self absolutizeURLString:text base:base absoluteURLs:absOn field:f];
         }
-        NSDictionary *normalized = [BrowserScraperValueTransform normalizeRow:raw fields:fields context:ctx];
-        [rows addObject:normalized ?: raw];
+        [rows addObject:raw];
+    }
+    return rows;
+}
+
++ (NSArray<NSDictionary *> *)rowsFromJSONBody:(NSString *)body
+                                       recipe:(BrowserScraperRecipe *)recipe
+                                        error:(NSError *__autoreleasing *)error {
+    NSArray *raw = [self rawRowsFromJSONBody:body recipe:recipe error:error];
+    if (!raw) return nil;
+    BrowserScraperTransformContext *ctx = [BrowserScraperTransformContext defaultContext];
+    ctx.baseURL = [self absolutizeBaseURLForRecipe:recipe];
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:raw.count];
+    for (NSDictionary *r in raw) {
+        [rows addObject:[BrowserScraperValueTransform normalizeRow:r fields:recipe.fields context:ctx] ?: r];
     }
     return rows;
 }

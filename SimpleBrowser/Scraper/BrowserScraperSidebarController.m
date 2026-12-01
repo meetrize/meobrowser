@@ -2350,7 +2350,11 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         field.transforms = @[];
         [self.fieldsTable reloadData];
         [self appendLog:[NSString stringWithFormat:@"已清除字段「%@」的处理步骤", field.name]];
-        [self previewClicked:nil];
+        if (self.draft.mode == BrowserScraperModeAPI) {
+            if (self.previewRawRows.count > 0) [self refreshPreviewAfterFieldOrderChange];
+        } else {
+            [self previewClicked:nil];
+        }
         return;
     }
 
@@ -2370,16 +2374,29 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     }
     field.transforms = arr;
     [self.fieldsTable reloadData];
+    BrowserScraperTransformContext *tryCtx = [BrowserScraperTransformContext defaultContext];
+    WKWebView *wv = [self currentWebView];
+    if (wv.URL.absoluteString.length) tryCtx.baseURL = wv.URL.absoluteString;
+    else if (self.draft.startURL.length) tryCtx.baseURL = self.draft.startURL;
     NSString *out = [BrowserScraperValueTransform applyTransforms:field.transforms
                                                          rawValue:sample
                                                               row:@{}
-                                                          context:nil];
+                                                          context:tryCtx];
     [self appendLog:[NSString stringWithFormat:@"字段「%@」处理试跑：%@ → %@（%@）",
                      field.name,
                      sample.length ? sample : @"(空)",
                      out,
                      [BrowserScraperValueTransform summaryForTransforms:field.transforms] ?: @"无"]];
-    [self previewClicked:nil];
+    // API 模式不能走 DOM「预览」（会抽空）；有原文则重算，否则提示再试请求。
+    if (self.draft.mode == BrowserScraperModeAPI) {
+        if (self.previewRawRows.count > 0) {
+            [self refreshPreviewAfterFieldOrderChange];
+        } else {
+            [self appendLog:@"请再点「试请求」刷新预览"];
+        }
+    } else {
+        [self previewClicked:nil];
+    }
 }
 
 - (void)transformPresetChanged:(id)sender {
@@ -2468,6 +2485,11 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 - (void)previewClicked:(id)sender {
     (void)sender;
     [self applyUIToDraft];
+    if (self.draft.mode == BrowserScraperModeAPI) {
+        // JSON 接口：预览 = 试请求（经标签 fetch），不能走 DOM 抽取。
+        [self apiProbeClicked:nil];
+        return;
+    }
     WKWebView *wv = [self currentWebView];
     NSMutableArray *fieldDicts = [NSMutableArray array];
     for (BrowserScraperField *f in self.draft.fields) {
@@ -2752,7 +2774,14 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
             shown++;
         }
         if (sampleRows.count) {
-            weakSelf.previewRows = sampleRows;
+            BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
+            WKWebView *cur = [weakSelf currentWebView];
+            if (cur.URL.absoluteString.length) txCtx.baseURL = cur.URL.absoluteString;
+            else if (weakSelf.draft.startURL.length) txCtx.baseURL = weakSelf.draft.startURL;
+            weakSelf.previewRawRows = sampleRows;
+            weakSelf.previewRows = [BrowserScraperValueTransform normalizeRows:sampleRows
+                                                                       fields:weakSelf.draft.fields
+                                                                      context:txCtx];
             [weakSelf rebuildPreviewColumns];
             [weakSelf.previewTable reloadData];
         }
@@ -3170,19 +3199,15 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
                totalRows:(NSInteger)totalRows
                     page:(NSInteger)page {
     (void)page;
+    (void)rows;
     if (runner.trialMode) {
-        if (rows.count > 0) {
-            NSMutableArray *preview = [(self.previewRows ?: @[]) mutableCopy];
-            NSMutableArray *raw = [(self.previewRawRows ?: @[]) mutableCopy];
-            [preview addObjectsFromArray:rows];
-            [raw addObjectsFromArray:rows];
-            self.previewRows = preview;
-            self.previewRawRows = raw;
-            [self rebuildPreviewColumns];
-            NSInteger last = (NSInteger)MIN(200, self.previewRows.count) - 1;
-            if (last >= 0) {
-                [self.previewTable scrollRowToVisible:last];
-            }
+        // 用 runner 全量原文/处理后行，避免把已 transforms 的结果误存进 previewRawRows。
+        self.previewRows = runner.previewRows ?: @[];
+        self.previewRawRows = runner.previewRawRows ?: @[];
+        [self rebuildPreviewColumns];
+        NSInteger last = (NSInteger)MIN(200, self.previewRows.count) - 1;
+        if (last >= 0) {
+            [self.previewTable scrollRowToVisible:last];
         }
         self.runStatusLabel.stringValue = [NSString stringWithFormat:@"接口试运行 已追加，预览 %lu 行（本轮合计 %ld）",
                                            (unsigned long)self.previewRows.count, (long)totalRows];
@@ -3261,9 +3286,9 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
     }
     if (trial) {
-        if (rows.count && self.previewRows.count == 0) {
-            self.previewRows = rows;
-            self.previewRawRows = rows;
+        self.previewRows = runner.previewRows.count ? runner.previewRows : (rows ?: @[]);
+        self.previewRawRows = runner.previewRawRows.count ? runner.previewRawRows : self.previewRawRows;
+        if (self.previewRows.count) {
             [self rebuildPreviewColumns];
         }
         [self setRunStatus:[NSString stringWithFormat:@"试运行完成 · %lu 行", (unsigned long)self.previewRows.count]

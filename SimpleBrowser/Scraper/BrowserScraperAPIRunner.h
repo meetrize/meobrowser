@@ -20,7 +20,10 @@ didFinishWithRows:(NSArray<NSDictionary *> *)rows
 @property (nonatomic, weak, nullable) id<BrowserScraperAPIRunnerDelegate> delegate;
 @property (nonatomic, assign, readonly) BOOL running;
 @property (nonatomic, assign, readonly) BOOL trialMode;
+/// 已应用字段处理后的行（导出 / Feed 用）。
 @property (nonatomic, copy, readonly) NSArray<NSDictionary *> *previewRows;
+/// 抽取原文（含绝对 URL 补全，未跑 transforms）；侧栏改处理步骤时可重算预览。
+@property (nonatomic, copy, readonly) NSArray<NSDictionary *> *previewRawRows;
 
 /// trialMode=YES 时最多 min(maxPages, 10) 页，不写 sink（由调用方决定导出）。
 - (void)startWithRecipe:(BrowserScraperRecipe *)recipe
