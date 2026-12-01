@@ -39,6 +39,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// 完整函数说明文稿（供帮助面板展示）。
 + (NSString *)helpDocumentText;
 
+/// 是否为可用的 http(s) 绝对地址（排除 meo-feed / about 等）。
++ (BOOL)isHTTPOrHTTPSURLString:(nullable NSString *)string;
+/// 在候选里取第一个 http(s) base；都不可用则返回 nil。
++ (nullable NSString *)firstHTTPBaseURLAmong:(NSArray<NSString *> *)candidates;
+/// 相对 / 非 http 绝对链 → 相对 base 补全；value 已是 http(s) 则原样返回。
++ (NSString *)absoluteURLString:(nullable NSString *)value relativeToBase:(nullable NSString *)base;
+
 @end
 
 NS_ASSUME_NONNULL_END

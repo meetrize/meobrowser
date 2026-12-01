@@ -392,12 +392,16 @@
 }
 
 + (NSString *)absolutizeBaseURLForRecipe:(BrowserScraperRecipe *)recipe {
-    if (recipe.startURL.length > 0) return recipe.startURL;
+    NSString *hostBase = nil;
     NSString *host = recipe.match.hosts.firstObject;
-    if ([host isKindOfClass:[NSString class]] && host.length > 0) {
-        return [NSString stringWithFormat:@"https://%@/", host];
+    if ([host isKindOfClass:[NSString class]] && host.length > 0 && [host containsString:@"."]) {
+        hostBase = [NSString stringWithFormat:@"https://%@/", host];
     }
-    return @"https://www.reuters.com/";
+    NSString *base = [BrowserScraperValueTransform firstHTTPBaseURLAmong:@[
+        recipe.startURL ?: @"",
+        hostBase ?: @""
+    ]];
+    return base.length ? base : @"https://www.reuters.com/";
 }
 
 /// 相对路径 / 协议相对 → 绝对 URL（对齐 DOM 模式 absoluteURLs）。
@@ -408,26 +412,26 @@
     if (!absoluteURLs || value.length == 0) return value ?: @"";
     NSString *trim = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (trim.length == 0) return @"";
-    if ([trim hasPrefix:@"http://"] || [trim hasPrefix:@"https://"] || [trim hasPrefix:@"data:"] ||
-        [trim hasPrefix:@"mailto:"] || [trim hasPrefix:@"javascript:"]) {
+    if ([BrowserScraperValueTransform isHTTPOrHTTPSURLString:trim] ||
+        [trim hasPrefix:@"data:"] || [trim hasPrefix:@"mailto:"] || [trim hasPrefix:@"javascript:"]) {
         return trim;
     }
     BOOL looksRelative = [trim hasPrefix:@"/"] || [trim hasPrefix:@"./"] || [trim hasPrefix:@"../"] ||
                          [trim hasPrefix:@"//"];
+    BOOL looksNonHTTPAbsolute = NO;
+    NSURL *probe = [NSURL URLWithString:trim];
+    if (probe.scheme.length) {
+        NSString *scheme = probe.scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+            looksNonHTTPAbsolute = YES;
+        }
+    }
     BOOL hrefLike = (field.kind == BrowserScraperFieldKindHref || field.kind == BrowserScraperFieldKindSrc);
     NSString *col = field.name.length ? field.name : field.fieldID;
     BOOL nameLike = [col containsString:@"链接"] || [col.lowercaseString containsString:@"url"] ||
                     [col.lowercaseString containsString:@"link"] || [col.lowercaseString containsString:@"href"];
-    if (!looksRelative && !hrefLike && !nameLike) return trim;
-    if (base.length == 0) return trim;
-    NSURL *baseURL = [NSURL URLWithString:base];
-    if (!baseURL) return trim;
-    // 协议相对 //host/path：用 https
-    if ([trim hasPrefix:@"//"]) {
-        return [@"https:" stringByAppendingString:trim];
-    }
-    NSURL *abs = [NSURL URLWithString:trim relativeToURL:baseURL];
-    return abs.absoluteString ?: trim;
+    if (!looksRelative && !looksNonHTTPAbsolute && !hrefLike && !nameLike) return trim;
+    return [BrowserScraperValueTransform absoluteURLString:trim relativeToBase:base];
 }
 
 + (NSArray<NSDictionary *> *)rawRowsFromJSONBody:(NSString *)body

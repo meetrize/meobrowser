@@ -311,10 +311,10 @@
     }
     if ([op isEqualToString:@"absurl"] || [op isEqualToString:@"absUrl"]) {
         NSString *base = [self stringify:step[@"base"]];
-        if (base.length == 0) base = ctx.baseURL ?: @"";
-        NSURL *baseURL = base.length ? [NSURL URLWithString:base] : nil;
-        NSURL *abs = [NSURL URLWithString:text relativeToURL:baseURL];
-        return abs.absoluteString ?: text;
+        if (![self isHTTPOrHTTPSURLString:base]) {
+            base = [self firstHTTPBaseURLAmong:@[ ctx.baseURL ?: @"" ]] ?: @"";
+        }
+        return [self absoluteURLString:text relativeToBase:base];
     }
     if ([op isEqualToString:@"striptags"] || [op isEqualToString:@"stripTags"]) {
         NSError *err = nil;
@@ -613,6 +613,53 @@
            @"usage": @"{\"op\":\"decodeEntities\"}",
            @"example": @"\"A&amp;B\" → \"A&B\"" },
     ];
+}
+
++ (BOOL)isHTTPOrHTTPSURLString:(NSString *)string {
+    if (string.length == 0) return NO;
+    NSURL *u = [NSURL URLWithString:string];
+    if (!u.scheme.length || !u.host.length) return NO;
+    NSString *scheme = u.scheme.lowercaseString;
+    return [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+}
+
++ (NSString *)firstHTTPBaseURLAmong:(NSArray<NSString *> *)candidates {
+    for (id c in candidates) {
+        if (![c isKindOfClass:[NSString class]]) continue;
+        if ([self isHTTPOrHTTPSURLString:(NSString *)c]) return (NSString *)c;
+    }
+    return nil;
+}
+
++ (NSString *)absoluteURLString:(NSString *)value relativeToBase:(NSString *)base {
+    NSString *trim = [[self stringify:value] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (trim.length == 0) return @"";
+    if ([self isHTTPOrHTTPSURLString:trim]) return trim;
+    if ([trim hasPrefix:@"data:"] || [trim hasPrefix:@"mailto:"] || [trim hasPrefix:@"javascript:"]) return trim;
+
+    NSString *httpBase = [self isHTTPOrHTTPSURLString:base] ? base : nil;
+    if (!httpBase.length) return trim;
+
+    // 已被错误拼成 meo-feed://reader/world/... 等：抽出 path 再相对 http base 重解。
+    NSURL *asURL = [NSURL URLWithString:trim];
+    if (asURL.scheme.length > 0) {
+        NSString *scheme = asURL.scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+            NSMutableString *path = [NSMutableString stringWithString:asURL.path.length ? asURL.path : @"/"];
+            if (asURL.query.length) [path appendFormat:@"?%@", asURL.query];
+            if (asURL.fragment.length) [path appendFormat:@"#%@", asURL.fragment];
+            trim = path;
+        }
+    }
+
+    if ([trim hasPrefix:@"//"]) {
+        return [@"https:" stringByAppendingString:trim];
+    }
+
+    NSURL *baseURL = [NSURL URLWithString:httpBase];
+    if (!baseURL) return trim;
+    NSURL *abs = [NSURL URLWithString:trim relativeToURL:baseURL];
+    return abs.absoluteString ?: trim;
 }
 
 + (NSString *)helpDocumentText {

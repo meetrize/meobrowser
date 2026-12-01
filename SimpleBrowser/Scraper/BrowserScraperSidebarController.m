@@ -1347,7 +1347,8 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         if (self.draft.match.hosts.count == 0) {
             self.draft.match.hosts = @[ url.host.lowercaseString ];
         }
-        if (self.draft.startURL.length == 0) {
+        if (self.draft.startURL.length == 0 &&
+            [BrowserScraperValueTransform isHTTPOrHTTPSURLString:url.absoluteString]) {
             self.draft.startURL = url.absoluteString;
         }
     } else {
@@ -1460,7 +1461,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     (void)sender;
     self.draft = [BrowserScraperRecipe blankRecipeNamed:@"新策略"];
     NSURL *url = [self.delegate scraperSidebarCurrentURL:self];
-    if (url.host.length > 0) {
+    if (url.host.length > 0 && [BrowserScraperValueTransform isHTTPOrHTTPSURLString:url.absoluteString]) {
         self.draft.match.hosts = @[ url.host.lowercaseString ];
         self.draft.startURL = url.absoluteString;
     }
@@ -2046,19 +2047,16 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     // 只摘掉对应预览列，避免整表重建导致表头/内容错位与滚动跳动
     [self removePreviewColumnNamed:colKey];
     if (self.previewRawRows.count > 0) {
-        BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
-        WKWebView *wv = [self currentWebView];
-        if (wv.URL.absoluteString.length > 0) txCtx.baseURL = wv.URL.absoluteString;
-        self.previewRows = [BrowserScraperValueTransform normalizeRows:self.previewRawRows
-                                                                fields:self.draft.fields
-                                                               context:txCtx];
-        [self.previewTable reloadData];
-        [self.previewTable tile];
-        [self syncPreviewHeaderScrollWithContent];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self syncPreviewHeaderScrollWithContent];
-        });
+        [self refreshPreviewAfterFieldOrderChange];
     }
+}
+
+- (NSString *)preferredTransformBaseURL {
+    WKWebView *wv = [self currentWebView];
+    return [BrowserScraperValueTransform firstHTTPBaseURLAmong:@[
+        self.draft.startURL ?: @"",
+        wv.URL.absoluteString ?: @""
+    ]];
 }
 
 - (void)syncPreviewHeaderScrollWithContent {
@@ -2147,8 +2145,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 - (void)refreshPreviewAfterFieldOrderChange {
     if (self.previewRawRows.count > 0) {
         BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
-        WKWebView *wv = [self currentWebView];
-        if (wv.URL.absoluteString.length > 0) txCtx.baseURL = wv.URL.absoluteString;
+        txCtx.baseURL = [self preferredTransformBaseURL];
         self.previewRows = [BrowserScraperValueTransform normalizeRows:self.previewRawRows
                                                                 fields:self.draft.fields
                                                                context:txCtx];
@@ -2375,9 +2372,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     field.transforms = arr;
     [self.fieldsTable reloadData];
     BrowserScraperTransformContext *tryCtx = [BrowserScraperTransformContext defaultContext];
-    WKWebView *wv = [self currentWebView];
-    if (wv.URL.absoluteString.length) tryCtx.baseURL = wv.URL.absoluteString;
-    else if (self.draft.startURL.length) tryCtx.baseURL = self.draft.startURL;
+    tryCtx.baseURL = [self preferredTransformBaseURL];
     NSString *out = [BrowserScraperValueTransform applyTransforms:field.transforms
                                                          rawValue:sample
                                                               row:@{}
@@ -2508,7 +2503,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
             return;
         }
         BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
-        if (wv.URL.absoluteString.length > 0) txCtx.baseURL = wv.URL.absoluteString;
+        txCtx.baseURL = [self preferredTransformBaseURL];
         self.previewRawRows = rows;
         self.previewRows = [BrowserScraperValueTransform normalizeRows:rows
                                                                 fields:self.draft.fields
@@ -2628,7 +2623,8 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     (void)sender;
     [self applyUIToDraft];
     WKWebView *wv = [self currentWebView];
-    if (wv.URL.absoluteString.length > 0) {
+    // 勿把 meo-feed / about 等写进 startURL，否则相对链接会拼成 meo-feed://reader/...
+    if ([BrowserScraperValueTransform isHTTPOrHTTPSURLString:wv.URL.absoluteString]) {
         self.draft.startURL = wv.URL.absoluteString;
     }
     if (self.mysqlPasswordField.stringValue.length > 0) {
@@ -2775,9 +2771,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         }
         if (sampleRows.count) {
             BrowserScraperTransformContext *txCtx = [BrowserScraperTransformContext defaultContext];
-            WKWebView *cur = [weakSelf currentWebView];
-            if (cur.URL.absoluteString.length) txCtx.baseURL = cur.URL.absoluteString;
-            else if (weakSelf.draft.startURL.length) txCtx.baseURL = weakSelf.draft.startURL;
+            txCtx.baseURL = [weakSelf preferredTransformBaseURL];
             weakSelf.previewRawRows = sampleRows;
             weakSelf.previewRows = [BrowserScraperValueTransform normalizeRows:sampleRows
                                                                        fields:weakSelf.draft.fields
@@ -2871,7 +2865,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     if (![self draftIsPersisted]) {
         // 先保存再加入，避免无 recipeId
         WKWebView *wv = [self currentWebView];
-        if (wv.URL.absoluteString.length > 0) {
+        if ([BrowserScraperValueTransform isHTTPOrHTTPSURLString:wv.URL.absoluteString]) {
             self.draft.startURL = wv.URL.absoluteString;
         }
         NSError *saveErr = nil;
@@ -3066,7 +3060,8 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
             return;
         }
         NSURL *pageURL = wv.URL;
-        if (pageURL.absoluteString.length > 0 && self.draft.startURL.length == 0) {
+        if (self.draft.startURL.length == 0 &&
+            [BrowserScraperValueTransform isHTTPOrHTTPSURLString:pageURL.absoluteString]) {
             self.draft.startURL = pageURL.absoluteString;
         }
         self.logView.string = @"";
@@ -3085,9 +3080,9 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [self appendLog:@"已有任务在运行，请先停止"];
         return;
     }
-    // 保存当前页为 startURL，供 RSS / 定时与本页一致
+    // 保存当前页为 startURL（仅 http(s)），供 RSS / 定时与本页一致
     NSURL *pageURL = wv.URL;
-    if (pageURL.absoluteString.length > 0) {
+    if ([BrowserScraperValueTransform isHTTPOrHTTPSURLString:pageURL.absoluteString]) {
         self.draft.startURL = pageURL.absoluteString;
     }
     self.logView.string = @"";
