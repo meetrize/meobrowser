@@ -47,6 +47,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 
 @implementation BrowserScraperSidebarResizeView
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+/// 窗口开启 movableByWindowBackground 时，空视图默认会把 mouseDown 当成拖窗。
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)resetCursorRects {
     NSCursor *cursor = self.vertical ? [NSCursor resizeUpDownCursor] : [NSCursor resizeLeftRightCursor];
@@ -84,6 +85,31 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     self.dragging = NO;
     [NSCursor pop];
     if (self.onDragEnded) self.onDragEnded();
+}
+@end
+
+/// 侧栏根视图：禁止背景拖窗；左侧热区命中强制交给 resizeHandle。
+@interface BrowserScraperSidebarRootView : NSView
+@property (nonatomic, weak, nullable) NSView *leadingResizeHandle;
+@property (nonatomic, assign) CGFloat leadingResizeWidth;
+@end
+@implementation BrowserScraperSidebarRootView
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit) {
+        return nil; // 点在侧栏外，不能强行吞掉
+    }
+    NSView *handle = self.leadingResizeHandle;
+    if (!handle || handle.hidden || self.leadingResizeWidth < 1.0) {
+        return hit;
+    }
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    if (local.x >= 0.0 && local.x <= self.leadingResizeWidth
+        && local.y >= 0.0 && local.y <= NSHeight(self.bounds)) {
+        return handle;
+    }
+    return hit;
 }
 @end
 
@@ -184,6 +210,8 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 
 @interface BrowserScraperSidebarController () <BrowserScraperEngineDelegate, BrowserScraperAPIRunnerDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate>
 @property (nonatomic, strong) NSView *rootView;
+@property (nonatomic, strong) BrowserScraperSidebarResizeView *resizeHandle;
+@property (nonatomic, strong) NSView *edgeSeparator;
 @property (nonatomic, strong) NSLayoutConstraint *widthConstraint;
 @property (nonatomic, assign, readwrite) BOOL visible;
 @property (nonatomic, assign) CGFloat currentWidth;
@@ -467,24 +495,25 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
 }
 
 - (void)buildUI {
-    NSView *root = [[NSView alloc] initWithFrame:NSZeroRect];
+    BrowserScraperSidebarRootView *root = [[BrowserScraperSidebarRootView alloc] initWithFrame:NSZeroRect];
     root.translatesAutoresizingMaskIntoConstraints = NO;
     root.wantsLayer = YES;
     root.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     root.hidden = YES;
     self.rootView = root;
     self.widthConstraint = [root.widthAnchor constraintEqualToConstant:0];
+    self.widthConstraint.priority = NSLayoutPriorityRequired;
     self.widthConstraint.active = YES;
 
     __weak typeof(self) weakSelf = self;
+    // 最左侧 1pt 可见分隔线；其上 8pt 透明热区负责拖拽（根视图 hitTest 也会强制指到热区）。
     BrowserScraperSidebarResizeView *handle = [[BrowserScraperSidebarResizeView alloc] initWithFrame:NSZeroRect];
     handle.translatesAutoresizingMaskIntoConstraints = NO;
-    handle.wantsLayer = YES;
-    handle.layer.backgroundColor = NSColor.separatorColor.CGColor;
     handle.onDragBegan = ^{
         weakSelf.dragStartWidth = weakSelf.currentWidth;
     };
     handle.onDragToOffset = ^(CGFloat delta) {
+        // 右侧栏：鼠标左移 → 变宽
         [weakSelf applyWidth:weakSelf.dragStartWidth - delta];
     };
     handle.onDragEnded = ^{
@@ -493,6 +522,15 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
             [weakSelf.delegate scraperSidebar:weakSelf didChangeWidth:weakSelf.currentWidth];
         }
     };
+    self.resizeHandle = handle;
+    root.leadingResizeHandle = handle;
+    root.leadingResizeWidth = kResizeHandleWidth;
+
+    NSView *edgeSeparator = [[NSView alloc] initWithFrame:NSZeroRect];
+    edgeSeparator.translatesAutoresizingMaskIntoConstraints = NO;
+    edgeSeparator.wantsLayer = YES;
+    edgeSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
+    self.edgeSeparator = edgeSeparator;
 
     NSButton *close = [self scraperButton:@""
                                    symbol:@"xmark"
@@ -636,14 +674,21 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     [body addSubview:logScroll];
     [body addSubview:actions];
 
-    [root addSubview:handle];
+    // body → 分隔线 → 热区置顶（热区无 layer，不遮挡 1pt 线绘制；命中优先热区）。
     [root addSubview:body];
+    [root addSubview:edgeSeparator];
+    [root addSubview:handle];
 
     [NSLayoutConstraint activateConstraints:@[
         [handle.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [handle.topAnchor constraintEqualToAnchor:root.topAnchor],
         [handle.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
         [handle.widthAnchor constraintEqualToConstant:kResizeHandleWidth],
+
+        [edgeSeparator.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [edgeSeparator.topAnchor constraintEqualToAnchor:root.topAnchor],
+        [edgeSeparator.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [edgeSeparator.widthAnchor constraintEqualToConstant:1],
 
         [body.leadingAnchor constraintEqualToAnchor:handle.trailingAnchor],
         [body.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
@@ -680,6 +725,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         [actions.trailingAnchor constraintLessThanOrEqualToAnchor:body.trailingAnchor constant:-kContentInset],
         [actions.bottomAnchor constraintEqualToAnchor:body.bottomAnchor constant:-10],
     ]];
+    [self applyChromeColors];
 }
 
 /// 表单页：ScrollView 铺满 Tab，内容从顶部开始并横向撑满。
@@ -1229,14 +1275,34 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
     return half;
 }
 
+- (void)applyChromeColors {
+    if (self.rootView.wantsLayer) {
+        self.rootView.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+    }
+    if (self.edgeSeparator.wantsLayer) {
+        self.edgeSeparator.layer.backgroundColor = NSColor.separatorColor.CGColor;
+    }
+}
+
 - (void)applyWidth:(CGFloat)width {
     CGFloat next = width;
     if (next < kSidebarMinWidth) next = kSidebarMinWidth;
     CGFloat maxW = [self maxAllowedSidebarWidth];
     if (next > maxW) next = maxW;
     self.currentWidth = next;
-    self.widthConstraint.constant = next;
-    [self.view.window invalidateCursorRectsForView:self.view];
+    if (!self.visible) {
+        return;
+    }
+    // 与 Assist 一致：tracking runloop 下必须立刻 layout，宽度才跟手。
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0;
+        context.allowsImplicitAnimation = NO;
+        self.widthConstraint.constant = next;
+        NSView *row = self.view.superview;
+        [row layoutSubtreeIfNeeded];
+        [self.view.window.contentView layoutSubtreeIfNeeded];
+    } completionHandler:nil];
+    [self.view.window invalidateCursorRectsForView:self.resizeHandle ?: self.view];
 }
 
 - (void)setVisible:(BOOL)visible animated:(BOOL)animated {
@@ -1249,6 +1315,7 @@ typedef NS_ENUM(NSInteger, BrowserScraperButtonTone) {
         // 按当前窗口半宽再夹一次，避免保存宽度超过半屏
         [self applyWidth:self.currentWidth];
         self.view.hidden = NO;
+        [self applyChromeColors];
         [self reloadForCurrentURL];
         [self syncUIFromDraft];
     }
