@@ -104,7 +104,16 @@ static NSString *MeoRSSRFC822Date(NSString *raw) {
 + (NSData *)RSS2DataFromRows:(NSArray<NSDictionary *> *)rows
                       recipe:(BrowserScraperRecipe *)recipe {
     NSString *channelTitle = recipe.name.length ? recipe.name : @"MeoBrowser Scraper";
-    NSString *channelLink = recipe.startURL.length ? recipe.startURL : @"http://127.0.0.1/";
+    // channel <link> 只允许 http(s)。meo-feed 等内部 scheme 未注册到 Launch Services，
+    // 一旦被订阅端 / 系统 openURL 打开会弹「未设定用来打开 URL 的应用程序」。
+    NSString *channelLink = @"http://127.0.0.1/";
+    if (recipe.startURL.length > 0) {
+        NSURL *start = [NSURL URLWithString:recipe.startURL];
+        NSString *scheme = start.scheme.lowercaseString;
+        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+            channelLink = recipe.startURL;
+        }
+    }
     NSString *channelDesc = [NSString stringWithFormat:@"MeoBrowser 页面爬虫实时订阅：%@", channelTitle];
 
     NSMutableString *xml = [NSMutableString string];
