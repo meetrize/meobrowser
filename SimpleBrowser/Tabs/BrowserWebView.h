@@ -5,7 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// WKWebView 子类：拦截系统右键菜单中无效的「Search with…」与「Download Image」等项；
 /// 选中文本含 http(s):// 时补充「在新标签中打开」；
-/// 选中超链文字时合并文本项（搜索 / 拷贝）与链接项。
+/// 选中超链文字时合并文本项（搜索 / 拷贝）与链接项；
+/// 无选区时提供「翻译网页」子菜单（与地址栏整页翻译相同）。
 ///
 /// 焦点：绕开 WKWebView 的 SetFocused sync IPC（重页可卡 UI ~3s，见 tab-ui.log endEdit）。
 /// 表单闪烁光标改由 installCaretFallbackScript 在 !document.hasFocus() 时用页面内软件光标补上。

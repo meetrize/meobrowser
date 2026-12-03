@@ -125,6 +125,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 透明模式右键拖窗进行中时抑制 WebKit 上下文菜单。
 - (BOOL)shouldSuppressContextMenuForTransparentRightDrag;
 
+/// 右键「翻译网页」子菜单：与地址栏翻译按钮同一套整页翻译选项。
+- (nullable NSMenu *)pageTranslationMenuForWebView:(nullable WKWebView *)webView;
+
 /// 透明模式右键拖窗时暂时藏起壳层，避免移窗过程正文闪动。
 @property (nonatomic, assign) BOOL transparentChromeRevealSuppressedForDrag;
 

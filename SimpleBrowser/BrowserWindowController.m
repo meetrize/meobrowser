@@ -3985,6 +3985,15 @@ applyScraperDraftRecipe:(id)recipe {
                                                    tab:self.tabController.selectedTab];
 }
 
+- (NSMenu *)pageTranslationMenuForWebView:(WKWebView *)webView {
+    if (!webView) {
+        return nil;
+    }
+    BrowserTab *tab = [self.tabController tabForWebView:webView] ?: self.tabController.selectedTab;
+    self.pageTranslationController.hostWindow = self.window;
+    return [self.pageTranslationController menuForWebView:webView tab:tab];
+}
+
 - (NSImage *)bookmarkSymbolImageNamed:(NSString *)symbolName filled:(BOOL)filled {
     if (@available(macOS 11.0, *)) {
         NSImageSymbolConfiguration *config =

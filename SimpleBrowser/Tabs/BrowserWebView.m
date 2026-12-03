@@ -684,7 +684,7 @@ static NSString *MeoScrollToFragmentJS(void) {
         [self meo_insertOpenSelectionURLItemInMenu:menu nearItem:searchWebItem];
     }
 
-    // 选区「翻译」：走设置里的 Index-Translate / MTranServer / Google 文本接口。
+    // 「翻译」：有选区译选中文本；无选区挂整页翻译子菜单（与地址栏相同）。
     [self meo_insertSelectionTranslateItemInMenu:menu nearItem:searchWebItem ?: copySelectionItem];
 
     // 「问问 AI」：有选区针对选区；无选区用当前页 URL/标题作上下文。
@@ -1031,15 +1031,6 @@ static NSString *MeoScrollToFragmentJS(void) {
     if (!menu) {
         return;
     }
-    NSString *selected = [self meo_currentContextSelectedText];
-    if (selected.length == 0) {
-        return;
-    }
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"翻译"
-                                                   action:@selector(meo_translateSelection:)
-                                            keyEquivalent:@""];
-    item.target = self;
-    item.toolTip = @"使用设置中的翻译服务翻译选中文本";
     NSInteger insertAt = 0;
     if (nearItem) {
         NSInteger idx = [menu indexOfItem:nearItem];
@@ -1047,6 +1038,32 @@ static NSString *MeoScrollToFragmentJS(void) {
             insertAt = idx;
         }
     }
+
+    NSString *selected = [self meo_currentContextSelectedText];
+    if (selected.length > 0) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"翻译"
+                                                       action:@selector(meo_translateSelection:)
+                                                keyEquivalent:@""];
+        item.target = self;
+        item.toolTip = @"使用设置中的翻译服务翻译选中文本";
+        [menu insertItem:item atIndex:insertAt];
+        return;
+    }
+
+    // 无选区：提供与地址栏相同的整页翻译菜单。
+    id wc = self.window.windowController;
+    if (![wc isKindOfClass:[BrowserWindowController class]]) {
+        return;
+    }
+    NSMenu *pageMenu = [(BrowserWindowController *)wc pageTranslationMenuForWebView:self];
+    if (!pageMenu || pageMenu.numberOfItems == 0) {
+        return;
+    }
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"翻译网页"
+                                                   action:nil
+                                            keyEquivalent:@""];
+    item.submenu = pageMenu;
+    item.toolTip = @"与地址栏翻译按钮相同：整页翻译 / 双语对照 / 即指即译";
     [menu insertItem:item atIndex:insertAt];
 }
 

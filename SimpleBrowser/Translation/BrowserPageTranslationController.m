@@ -424,7 +424,7 @@ typedef NS_ENUM(NSInteger, BrowserPageTranslationMenuAction) {
 
 #pragma mark - Menu
 
-- (void)showMenuFromButton:(NSButton *)button forWebView:(WKWebView *)webView tab:(BrowserTab *)tab {
+- (NSMenu *)menuForWebView:(WKWebView *)webView tab:(BrowserTab *)tab {
     self.menuWebView = webView;
     self.menuTab = tab;
 
@@ -553,6 +553,11 @@ typedef NS_ENUM(NSInteger, BrowserPageTranslationMenuAction) {
     originalItem.enabled = pageOK && (translating || showingTranslation);
     [menu addItem:originalItem];
 
+    return menu;
+}
+
+- (void)showMenuFromButton:(NSButton *)button forWebView:(WKWebView *)webView tab:(BrowserTab *)tab {
+    NSMenu *menu = [self menuForWebView:webView tab:tab];
     NSRect bounds = button.bounds;
     NSPoint point = NSMakePoint(NSMinX(bounds), NSMaxY(bounds) + 2.0);
     [menu popUpMenuPositioningItem:nil atLocation:point inView:button];

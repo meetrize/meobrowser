@@ -21,6 +21,10 @@ typedef NS_ENUM(NSInteger, BrowserPageTranslationUIState) {
 
 - (BOOL)isAvailable;
 
+/// 构建与地址栏相同的整页翻译菜单（供按钮弹出或右键子菜单复用）。
+- (NSMenu *)menuForWebView:(nullable WKWebView *)webView
+                       tab:(nullable BrowserTab *)tab;
+
 /// 弹出翻译菜单（锚定在按钮下）。
 - (void)showMenuFromButton:(NSButton *)button
                  forWebView:(nullable WKWebView *)webView
