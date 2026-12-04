@@ -6033,6 +6033,135 @@ didRequestTransferTabID:(NSUUID *)tabID
     [BrowserTransientToast showMessage:@"已发送到手机" inWindow:self.window duration:2.0];
 }
 
+- (NSArray<BrowserWindowController *> *)otherBrowserWindows {
+    id delegate = NSApp.delegate;
+    if (![delegate respondsToSelector:@selector(allBrowserWindowControllers)]) {
+        return @[];
+    }
+    NSMutableArray<BrowserWindowController *> *others = [NSMutableArray array];
+    for (BrowserWindowController *wc in [(AppDelegate *)delegate allBrowserWindowControllers]) {
+        if (wc != self && wc.window != nil) {
+            [others addObject:wc];
+        }
+    }
+    return others;
+}
+
+- (BOOL)canMergeAllBrowserWindows {
+    return [self otherBrowserWindows].count > 0;
+}
+
+/// 将其它浏览器窗口的全部标签迁入本窗，并关闭空窗。
+- (void)mergeAllBrowserWindows:(id)sender {
+    (void)sender;
+    NSArray<BrowserWindowController *> *others = [self otherBrowserWindows];
+    if (others.count == 0) {
+        return;
+    }
+
+    NSUInteger movedCount = 0;
+    NSUInteger sourceWindowCount = others.count;
+    for (BrowserWindowController *source in others) {
+        // 先拷贝标签列表：transfer 会改动源窗 tabs，最后一枚还会关窗。
+        NSArray<BrowserTab *> *tabs = [source.tabController.tabs copy];
+        for (BrowserTab *tab in tabs) {
+            if (!tab) {
+                continue;
+            }
+            [source transferTabID:tab.tabID toWindow:self atIndex:NSUIntegerMax];
+            movedCount += 1;
+        }
+    }
+
+    [self.window makeKeyAndOrderFront:nil];
+    [self schedulePersistTabSession];
+    id delegate = NSApp.delegate;
+    if ([delegate respondsToSelector:@selector(persistAllBrowserWindowSessions)]) {
+        [(AppDelegate *)delegate persistAllBrowserWindowSessions];
+    }
+
+    if (movedCount > 0) {
+        NSString *msg = [NSString stringWithFormat:@"已合并 %lu 个窗口（%lu 个标签）",
+                         (unsigned long)sourceWindowCount, (unsigned long)movedCount];
+        [BrowserTransientToast showMessage:msg inWindow:self.window duration:2.0];
+    }
+}
+
+/// 为本窗标签生成去重用的规范化网址键；非 http(s) 返回 nil（不参与去重）。
+- (nullable NSString *)dedupeKeyForTab:(BrowserTab *)tab {
+    if (!tab || tab.isNewTabPage) {
+        return nil;
+    }
+    NSURL *url = [tab currentOrRestorableURL];
+    if (![BrowsingPreferences isPersistableURL:url]) {
+        return nil;
+    }
+    return url.absoluteString;
+}
+
+- (NSArray<BrowserTab *> *)duplicateTabsToClose {
+    NSMutableDictionary<NSString *, BrowserTab *> *keepers = [NSMutableDictionary dictionary];
+    NSMutableArray<BrowserTab *> *toClose = [NSMutableArray array];
+    BrowserTab *selected = self.tabController.selectedTab;
+
+    for (BrowserTab *tab in self.tabController.tabs) {
+        NSString *key = [self dedupeKeyForTab:tab];
+        if (key.length == 0) {
+            continue;
+        }
+        BrowserTab *existing = keepers[key];
+        if (!existing) {
+            keepers[key] = tab;
+            continue;
+        }
+
+        // 保留优先级：当前选中 > 固定 > 先出现的。
+        BOOL preferNew = NO;
+        if (tab == selected && existing != selected) {
+            preferNew = YES;
+        } else if (existing != selected && tab.isPinned && !existing.isPinned) {
+            preferNew = YES;
+        }
+
+        if (preferNew) {
+            [toClose addObject:existing];
+            keepers[key] = tab;
+        } else {
+            [toClose addObject:tab];
+        }
+    }
+    return toClose;
+}
+
+- (BOOL)canDeduplicateTabsByURL {
+    return [self duplicateTabsToClose].count > 0;
+}
+
+/// 关闭本窗中相同网址的重复标签，只留一个。
+- (void)deduplicateTabsByURL:(id)sender {
+    (void)sender;
+    NSArray<BrowserTab *> *toClose = [self duplicateTabsToClose];
+    if (toClose.count == 0) {
+        return;
+    }
+    NSUInteger count = toClose.count;
+    [self.tabController closeTabs:toClose];
+    // closeTabs 可能因 AI 确认被取消；以实际是否仍存在为准。
+    NSUInteger stillOpen = 0;
+    for (BrowserTab *tab in toClose) {
+        if ([self.tabController.tabs indexOfObject:tab] != NSNotFound) {
+            stillOpen += 1;
+        }
+    }
+    NSUInteger closed = count - stillOpen;
+    if (closed > 0) {
+        [self refreshTabsUI];
+        [self schedulePersistTabSession];
+        NSString *msg = [NSString stringWithFormat:@"已关闭 %lu 个重复标签", (unsigned long)closed];
+        [BrowserTransientToast showMessage:msg inWindow:self.window duration:2.0];
+    }
+}
+
 #pragma mark - Navigation Actions
 
 - (void)goBack:(id)sender {
@@ -6631,6 +6760,12 @@ static const CGFloat kBrowserPageZoomMax = 3.0;
     if (action == @selector(sendCurrentTabToPhone:)) {
         return [CompanionChannel sharedChannel].state == CompanionChannelStateConnected
             && [self currentSendableURL] != nil;
+    }
+    if (action == @selector(mergeAllBrowserWindows:)) {
+        return [self canMergeAllBrowserWindows];
+    }
+    if (action == @selector(deduplicateTabsByURL:)) {
+        return [self canDeduplicateTabsByURL];
     }
     if (action == @selector(oneClickLogin:)) {
         return self.loginAssistController.canOneClickLogin;

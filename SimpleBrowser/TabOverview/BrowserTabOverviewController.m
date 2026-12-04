@@ -509,6 +509,23 @@
 
     [menu addItem:[NSMenuItem separatorItem]];
 
+    BrowserWindowController *wc = self.windowController;
+    if (wc) {
+        NSMenuItem *mergeWindows = [menu addItemWithTitle:@"合并所有窗口"
+                                                   action:@selector(mergeAllBrowserWindows:)
+                                            keyEquivalent:@""];
+        mergeWindows.target = wc;
+        mergeWindows.enabled = [wc canMergeAllBrowserWindows];
+
+        NSMenuItem *dedupeTabs = [menu addItemWithTitle:@"关闭重复标签页"
+                                                 action:@selector(deduplicateTabsByURL:)
+                                          keyEquivalent:@""];
+        dedupeTabs.target = wc;
+        dedupeTabs.enabled = [wc canDeduplicateTabsByURL];
+    }
+
+    [menu addItem:[NSMenuItem separatorItem]];
+
     NSString *pinTitle = tab.isPinned ? @"取消固定" : @"固定标签页";
     NSMenuItem *pinItem = [menu addItemWithTitle:pinTitle
                                           action:@selector(contextTogglePin:)

@@ -360,6 +360,18 @@
 
             [tabMenu addItem:[NSMenuItem separatorItem]];
 
+            NSMenuItem *mergeWindows = [tabMenu addItemWithTitle:@"合并所有窗口"
+                                                          action:@selector(mergeAllBrowserWindows:)
+                                                   keyEquivalent:@""];
+            mergeWindows.target = nil;
+
+            NSMenuItem *dedupeTabs = [tabMenu addItemWithTitle:@"关闭重复标签页"
+                                                        action:@selector(deduplicateTabsByURL:)
+                                                 keyEquivalent:@""];
+            dedupeTabs.target = nil;
+
+            [tabMenu addItem:[NSMenuItem separatorItem]];
+
             NSMenuItem *sendToPhone = [tabMenu addItemWithTitle:@"发送到手机"
                                                          action:@selector(sendCurrentTabToPhone:)
                                                   keyEquivalent:@""];

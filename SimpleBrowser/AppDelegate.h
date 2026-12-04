@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)persistAllBrowserWindowSessions;
 - (void)browserWindowControllerWillClose:(BrowserWindowController *)controller;
 - (nullable BrowserWindowController *)keyBrowserWindowController;
+/// 当前所有浏览器窗口（不含拖拽预热的隐藏窗）。
+- (NSArray<BrowserWindowController *> *)allBrowserWindowControllers;
 - (BrowserWindowController *)createBrowserWindowWithSession:(nullable NSDictionary *)session;
 - (BrowserWindowController *)createBrowserWindowAdoptingTab:(BrowserTab *)tab
                                                       frame:(NSRect)frame;

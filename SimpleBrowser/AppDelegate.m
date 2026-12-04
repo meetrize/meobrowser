@@ -330,6 +330,10 @@
     return _browserWindows.firstObject;
 }
 
+- (NSArray<BrowserWindowController *> *)allBrowserWindowControllers {
+    return [_browserWindows copy] ?: @[];
+}
+
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
     (void)application;
     if (urls.count == 0) {

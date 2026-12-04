@@ -83,6 +83,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)isTabOverviewVisible;
 - (void)updateTabOverviewButtonAppearance;
 
+/// 将其余浏览器窗口的标签全部迁入本窗。
+- (void)mergeAllBrowserWindows:(nullable id)sender;
+- (BOOL)canMergeAllBrowserWindows;
+/// 关闭本窗中相同网址的重复标签，只留一个。
+- (void)deduplicateTabsByURL:(nullable id)sender;
+- (BOOL)canDeduplicateTabsByURL;
+
 - (void)toggleCompactMode:(nullable id)sender;
 - (void)toggleAlwaysOnTop:(nullable id)sender;
 - (void)toggleTransparentMode:(nullable id)sender;

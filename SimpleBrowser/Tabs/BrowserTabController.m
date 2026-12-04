@@ -329,6 +329,34 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
     [self removeTabsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:range]];
 }
 
+- (void)closeTabs:(NSArray<BrowserTab *> *)tabs {
+    if (tabs.count == 0) {
+        return;
+    }
+
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    NSMutableArray<BrowserTab *> *toClose = [NSMutableArray array];
+    for (BrowserTab *tab in tabs) {
+        NSUInteger idx = [self.mutableTabs indexOfObject:tab];
+        if (idx == NSNotFound) {
+            continue;
+        }
+        // 至少保留一个标签；若全部关闭会由 remove 后空列表触发关窗，这里提前拦住整窗误关。
+        if (indexes.count + 1 >= self.mutableTabs.count) {
+            break;
+        }
+        [indexes addIndex:idx];
+        [toClose addObject:tab];
+    }
+    if (toClose.count == 0) {
+        return;
+    }
+    if (![self confirmClosingTabs:toClose]) {
+        return;
+    }
+    [self removeTabsAtIndexes:indexes];
+}
+
 /// 关闭前询问代理（已绑定 AI 的标签由窗口弹确认框）。
 - (BOOL)confirmClosingTabs:(NSArray<BrowserTab *> *)tabs {
     if (tabs.count == 0) {

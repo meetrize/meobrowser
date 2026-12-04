@@ -2180,6 +2180,19 @@ static const CGFloat kStripDragZoneOutset = 8.0;
     moveToWindow.target = self;
     moveToWindow.representedObject = tabID;
 
+    BrowserWindowController *hostWC = [self hostBrowserWindowController];
+    if (hostWC) {
+        NSMenuItem *mergeWindows = [menu addItemWithTitle:@"合并所有窗口"
+                                                   action:@selector(mergeAllBrowserWindows:)
+                                            keyEquivalent:@""];
+        mergeWindows.target = hostWC;
+
+        NSMenuItem *dedupeTabs = [menu addItemWithTitle:@"关闭重复标签页"
+                                                 action:@selector(deduplicateTabsByURL:)
+                                          keyEquivalent:@""];
+        dedupeTabs.target = hostWC;
+    }
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *closeItem = [menu addItemWithTitle:@"关闭标签页"

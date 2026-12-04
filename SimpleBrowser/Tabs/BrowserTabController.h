@@ -37,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)closeSelectedTab;
 - (void)closeOtherTabsExcept:(BrowserTab *)tab;
 - (void)closeTabsToTheRightOf:(BrowserTab *)tab;
+/// 批量关闭指定标签（走关闭确认）；忽略已不在本控制器中的对象。
+- (void)closeTabs:(NSArray<BrowserTab *> *)tabs;
 - (nullable BrowserTab *)restoreRecentlyClosedTab;
 - (void)selectTab:(BrowserTab *)tab;
 - (void)selectNextTab;
