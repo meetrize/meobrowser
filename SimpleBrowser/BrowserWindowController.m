@@ -47,6 +47,8 @@
 #import "BrowserDownloadPanel.h"
 #import "BrowserSettingsWindowController.h"
 #import "BrowserDownloadProgressRingView.h"
+#import "BrowserProxyPanelController.h"
+#import "BrowserProxyController.h"
 #import "BrowserHistoryStore.h"
 #import "BrowserHistorySidebarController.h"
 #import "PagePackSidebarController.h"
@@ -201,7 +203,7 @@ static NSImage *BrowserSecurityBadgeWarningImage(void) {
 @implementation BrowserPendingNavigationError
 @end
 
-@interface BrowserWindowController () <BrowserTabControllerDelegate, BrowserTabStripViewDelegate, BrowserLaunchpadViewDelegate, BrowserAddressBarAutocompleteControllerDelegate, BrowserDownloadManagerObserver, BrowserDownloadPanelDelegate, BrowserHistorySidebarControllerDelegate, BrowserCertificateWarningViewDelegate, BrowserNavigationErrorViewDelegate, PhoneNotificationSidebarControllerDelegate, AssistSidebarControllerDelegate, PagePackSidebarControllerDelegate, BrowserScraperSidebarControllerDelegate, AIBridgeSidebarControllerDelegate, BrowserAIAssistantSidebarControllerDelegate, NSWindowDelegate, NSMenuItemValidation>
+@interface BrowserWindowController () <BrowserTabControllerDelegate, BrowserTabStripViewDelegate, BrowserLaunchpadViewDelegate, BrowserAddressBarAutocompleteControllerDelegate, BrowserDownloadManagerObserver, BrowserDownloadPanelDelegate, BrowserHistorySidebarControllerDelegate, BrowserCertificateWarningViewDelegate, BrowserNavigationErrorViewDelegate, PhoneNotificationSidebarControllerDelegate, AssistSidebarControllerDelegate, PagePackSidebarControllerDelegate, BrowserScraperSidebarControllerDelegate, AIBridgeSidebarControllerDelegate, BrowserAIAssistantSidebarControllerDelegate, BrowserProxyPanelControllerDelegate, NSWindowDelegate, NSMenuItemValidation>
 - (instancetype)initWithSessionDictionary:(nullable NSDictionary *)session loadTabs:(BOOL)loadTabs;
 @property (nonatomic, strong) BrowserTabController *tabController;
 @property (nonatomic, strong) BrowserTabStripView *tabStripView;
@@ -274,6 +276,7 @@ static NSImage *BrowserSecurityBadgeWarningImage(void) {
 @property (nonatomic, strong) BrowserDownloadManager *downloadManager;
 @property (nonatomic, strong) BrowserDownloadPanel *downloadPanel;
 @property (nonatomic, assign) BOOL downloadPanelVisible;
+@property (nonatomic, strong) BrowserProxyPanelController *proxyPanelController;
 @property (nonatomic, strong) LoginAssistController *loginAssistController;
 @property (nonatomic, strong) CaptchaAssistController *captchaAssistController;
 @property (nonatomic, strong) BrowserFeedAssistController *feedAssistController;
@@ -1510,6 +1513,7 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self wireChromeButton:BrowserChromeActionAIAssistantID action:@selector(toggleAIAssistantSidebar:)];
     [self wireChromeButton:BrowserChromeActionDOMInspectorID action:@selector(toggleDOMInspector:)];
     [self wireChromeButton:BrowserChromeActionPaneSyncID action:@selector(togglePaneSync:)];
+    [self wireChromeButton:BrowserChromeActionProxyID action:@selector(toggleProxyPanel:)];
 }
 
 - (void)wireChromeButton:(NSString *)itemID action:(SEL)action {
@@ -1578,6 +1582,9 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     { BrowserPaneSyncCoordinator *co = objc_getAssociatedObject(self, @selector(paneSyncCoordinator));
       BOOL syncOn = co && (co.isSyncing || co.isPicking);
       [self.chromeActionsView setOn:syncOn forItemID:BrowserChromeActionPaneSyncID]; }
+
+    BOOL proxyOn = [BrowserProxyController sharedController].runtimeState == BrowserProxyRuntimeStateManaged;
+    [self.chromeActionsView setOn:proxyOn forItemID:BrowserChromeActionProxyID];
 
     BOOL isSmall = (self.windowLayoutMode == BrowserWindowLayoutModeSmall);
     [self.chromeActionsView setOn:isSmall forItemID:BrowserChromeActionWindowLayoutID];
@@ -3008,6 +3015,47 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
         return;
     }
     [self showDownloadsPanel];
+}
+
+- (void)toggleProxyPanel:(id)sender {
+    (void)sender;
+    if (!self.proxyPanelController) {
+        self.proxyPanelController = [[BrowserProxyPanelController alloc] init];
+        self.proxyPanelController.delegate = self;
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(proxyRuntimeDidChange:)
+                                                     name:MeoBrowserProxyDidChangeNotification
+                                                   object:nil];
+    }
+    NSButton *anchor = [self.chromeActionsView buttonForItemID:BrowserChromeActionProxyID]
+        ?: [self.chromeActionsView buttonForItemID:BrowserChromeActionMoreMenuID];
+    if (!anchor) {
+        return;
+    }
+    [self.proxyPanelController toggleRelativeToView:anchor];
+}
+
+- (void)proxyRuntimeDidChange:(NSNotification *)notification {
+    (void)notification;
+    BOOL proxyOn = [BrowserProxyController sharedController].runtimeState == BrowserProxyRuntimeStateManaged;
+    [self.chromeActionsView setOn:proxyOn forItemID:BrowserChromeActionProxyID];
+}
+
+- (void)proxyPanelDidRequestManageAll {
+    [self showProxySettings:nil];
+}
+
+- (void)showProxySettings:(id)sender {
+    (void)sender;
+    id delegate = NSApp.delegate;
+    if ([delegate respondsToSelector:@selector(showBrowserSettingsSelectingTabIdentifier:)]) {
+        [(AppDelegate *)delegate showBrowserSettingsSelectingTabIdentifier:BrowserSettingsTabNetwork];
+    }
+}
+
+- (void)proxyPanelDidChangeState {
+    BOOL proxyOn = [BrowserProxyController sharedController].runtimeState == BrowserProxyRuntimeStateManaged;
+    [self.chromeActionsView setOn:proxyOn forItemID:BrowserChromeActionProxyID];
 }
 
 - (void)showDownloadsPanel {
@@ -6688,7 +6736,8 @@ static const CGFloat kBrowserPageZoomMax = 3.0;
         || action == @selector(splitLayoutUMD:) || action == @selector(splitLayoutQuad:)
         || action == @selector(splitLayoutNine:) || action == @selector(splitFocusNext:)
         || action == @selector(splitChromeAlways:) || action == @selector(splitChromeAutohide:)
-        || action == @selector(splitChromeHidden:) || action == @selector(togglePaneSync:)) {
+        || action == @selector(splitChromeHidden:) || action == @selector(togglePaneSync:)
+        || action == @selector(toggleProxyPanel:) || action == @selector(showProxySettings:)) {
         return YES;
     }
     if (action == @selector(toggleCompactMode:)) {

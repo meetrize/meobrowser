@@ -61,6 +61,16 @@
                                                  keyEquivalent:@"j"];
             downloads.target = nil;
 
+            NSMenuItem *proxyPanel = [fileMenu addItemWithTitle:@"代理"
+                                                         action:@selector(toggleProxyPanel:)
+                                                  keyEquivalent:@""];
+            proxyPanel.target = nil;
+
+            NSMenuItem *proxySettings = [fileMenu addItemWithTitle:@"代理设置…"
+                                                            action:@selector(showProxySettings:)
+                                                     keyEquivalent:@""];
+            proxySettings.target = nil;
+
             NSMenuItem *loginAssist = [fileMenu addItemWithTitle:@"一键登录"
                                                           action:@selector(oneClickLogin:)
                                                    keyEquivalent:@"l"];

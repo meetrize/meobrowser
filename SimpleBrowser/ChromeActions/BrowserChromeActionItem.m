@@ -28,6 +28,7 @@ NSString * const BrowserChromeActionAIBridgeID = @"aiBridge";
 NSString * const BrowserChromeActionAIAssistantID = @"aiAssistant";
 NSString * const BrowserChromeActionDOMInspectorID = @"domInspector";
 NSString * const BrowserChromeActionPaneSyncID = @"paneSync";
+NSString * const BrowserChromeActionProxyID = @"proxy";
 
 NSString * const BrowserChromeActionMoreMenuID = @"moreMenu";
 
@@ -231,6 +232,12 @@ NSString * const BrowserChromeActionMoreMenuID = @"moreMenu";
                                onSymbolName:@"arrow.left.and.right"
                                     toolTip:@"同步输入"
                                   onToolTip:@"退出同步输入"
+                                    toggles:YES],
+        [BrowserChromeActionItem itemWithID:BrowserChromeActionProxyID
+                                 symbolName:@"network"
+                               onSymbolName:@"network.badge.shield.half.filled"
+                                    toolTip:@"代理"
+                                  onToolTip:@"代理（已开启）"
                                     toggles:YES],
     ];
 }

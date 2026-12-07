@@ -30,6 +30,7 @@ static NSString * const kOneClickLoginOrderMigratedKey = @"BrowserChromeActionOn
         BrowserChromeActionAIAssistantID,
         BrowserChromeActionDOMInspectorID,
         BrowserChromeActionPaneSyncID,
+        BrowserChromeActionProxyID,
     ]];
     [ids addObjectsFromArray:[BrowserChromeActionItem addressBarMigratedActionIDs]];
     // 紧挨「登录助手」，避免新装/补齐时落到最右侧而被宽度裁切误伤拖拽

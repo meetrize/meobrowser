@@ -31,6 +31,7 @@ FOUNDATION_EXPORT NSString * const BrowserChromeActionAIBridgeID;
 FOUNDATION_EXPORT NSString * const BrowserChromeActionAIAssistantID;
 FOUNDATION_EXPORT NSString * const BrowserChromeActionDOMInspectorID;
 FOUNDATION_EXPORT NSString * const BrowserChromeActionPaneSyncID;
+FOUNDATION_EXPORT NSString * const BrowserChromeActionProxyID;
 
 FOUNDATION_EXPORT NSString * const BrowserChromeActionMoreMenuID;
 

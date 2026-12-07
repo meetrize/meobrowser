@@ -134,7 +134,7 @@ MeoBrowser 不是 Chrome 的替代品，而是 **「日常浏览 + 专业工作�
 
 | 功能 | 说明 |
 |------|------|
-| **系统代理尊重 + 显式开关** | 企业网络、Charles/mitmproxy 调试 |
+| **系统代理尊重 + 显式开关** | 企业网络、Charles/mitmproxy 调试；升级方案：[proxy-management-upgrade-plan.md](proxy-management-upgrade-plan.md)（多档案、一键写入本机系统代理、Popover 快切） |
 | **按站点清除 Cookie/存储** | 调试登录态、A/B 测试 |
 | **第三方 Cookie 策略** | 设置项：默认 / 阻止跨站（文档站兼容需测试） |
 | **HTTPS 仅模式（可选）** | 专业用户内网场景可关闭 |
@@ -218,7 +218,7 @@ MeoBrowser 不是 Chrome 的替代品，而是 **「日常浏览 + 专业工作�
 
 - [x] 多窗口 + 窗口级会话（见 [multi-window-development-plan.md](multi-window-development-plan.md)）
 - [ ] 分屏（双 WebView）
-- [ ] 代理与 Cookie 管理
+- [ ] 代理与 Cookie 管理（代理方案：[proxy-management-upgrade-plan.md](proxy-management-upgrade-plan.md)）
 - [x] 下载管理基础版（V1.1：见 [download-design.md](download-design.md)）
 - [x] 自定义下载目录 + 面板打开文件夹（V1.2：见 [download-folder-settings-design.md](download-folder-settings-design.md)）
 - [ ] 复制 Markdown 链接、环境分组

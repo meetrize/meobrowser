@@ -24,12 +24,14 @@
 #import "SBTextField.h"
 #import "SBSecureTextField.h"
 #import "BrowserHistoryStore.h"
+#import "BrowserProxySettingsViewController.h"
 #import <WebKit/WebKit.h>
 
 NSString * const BrowserSettingsTabGeneral = @"general";
 NSString * const BrowserSettingsTabSync = @"sync";
 NSString * const BrowserSettingsTabKeyboard = @"keyboard";
 NSString * const BrowserSettingsTabPrivacy = @"privacy";
+NSString * const BrowserSettingsTabNetwork = @"network";
 NSString * const BrowserSettingsTabDeveloper = @"developer";
 NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 
@@ -122,6 +124,8 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 @property (nonatomic, strong) NSButton *tasksChannelCompanionCheckbox;
 @property (nonatomic, strong) NSButton *tasksChannelTestButton;
 @property (nonatomic, strong) NSTextField *tasksChannelStatusLabel;
+
+@property (nonatomic, strong) BrowserProxySettingsViewController *proxySettingsViewController;
 @end
 
 @implementation BrowserSettingsWindowController
@@ -623,7 +627,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     self.clearSiteNotificationPermissionsButton.bezelStyle = NSBezelStyleRounded;
     self.privacyHintLabel = [self makeHint:
         @"清除网站数据不会删除浏览历史；频繁清除 Cookie 可能导致部分站点反复要求人机验证。\n"
-        @"网页与图标等网络请求均遵循系统「网络」中的代理设置；境外站点请在系统中配置可用代理，应用不会为加速而绕过代理。"];
+        @"网页流量遵循本机系统代理。快速切换与多档案管理请到「网络」页，或使用工具栏「代理」按钮。"];
 
     // —— 开发者 ——
     self.allowWebInspectionCheckbox = [NSButton checkboxWithTitle:@"允许网页检查"
@@ -693,6 +697,15 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
                 ]
             toTabView:self.tabView
            widthViews:@[self.locationHintLabel, self.notificationHintLabel, self.privacyHintLabel]];
+
+    self.proxySettingsViewController = [[BrowserProxySettingsViewController alloc] init];
+    NSView *proxyRoot = self.proxySettingsViewController.view;
+    proxyRoot.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addTabNamed:@"网络"
+           identifier:BrowserSettingsTabNetwork
+                views:@[proxyRoot]
+            toTabView:self.tabView
+           widthViews:@[proxyRoot]];
 
     [self addTabNamed:@"开发者"
            identifier:BrowserSettingsTabDeveloper
@@ -1335,6 +1348,9 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         return;
     }
     [self.tabView selectTabViewItemAtIndex:index];
+    if ([identifier isEqualToString:BrowserSettingsTabNetwork]) {
+        [self.proxySettingsViewController reloadFromStore];
+    }
 }
 
 - (void)downloadPreferencesDidChange:(NSNotification *)note {

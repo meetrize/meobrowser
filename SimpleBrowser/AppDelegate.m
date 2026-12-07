@@ -28,6 +28,8 @@
 #import "AIBridgeService.h"
 #import "BrowserScraperFeedPreferences.h"
 #import "BrowserScraperFeedService.h"
+#import "BrowserProxyController.h"
+#import "BrowserProxyStore.h"
 
 @implementation AppDelegate {
     NSMutableArray<BrowserWindowController *> *_browserWindows;
@@ -93,6 +95,8 @@
     }
     // 启动内存压力监控
     [self startMemoryPressureMonitoring];
+    (void)[BrowserProxyStore sharedStore];
+    [[BrowserProxyController sharedController] handleLaunchResidueIfNeeded];
     NSArray<NSDictionary *> *sessions = [BrowsingPreferences savedWindowSessions];
     if (sessions.count == 0) {
         [self createBrowserWindowWithSession:nil];
@@ -537,6 +541,7 @@
         [self persistAllBrowserWindowSessions];
         _isTerminating = YES;
     }
+    [[BrowserProxyController sharedController] restoreOnQuitIfNeeded];
     [[BrowserScraperFeedService sharedService] stopServer];
     [[BrowserHistoryStore sharedStore] clearIfConfiguredOnQuit];
     [[NSUserDefaults standardUserDefaults] synchronize];
