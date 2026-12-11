@@ -29,6 +29,7 @@ static NSString * const kOneClickLoginOrderMigratedKey = @"BrowserChromeActionOn
         BrowserChromeActionAIBridgeID,
         BrowserChromeActionAIAssistantID,
         BrowserChromeActionDOMInspectorID,
+        BrowserChromeActionNetworkMonitorID,
         BrowserChromeActionPaneSyncID,
         BrowserChromeActionProxyID,
     ]];

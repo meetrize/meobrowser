@@ -45,6 +45,8 @@
 | [minimal-browser/new-tab-launchpad-development-plan.md](minimal-browser/new-tab-launchpad-development-plan.md) | Launchpad 新标签页分阶段开发计划 |
 | [minimal-browser/acceptance.md](minimal-browser/acceptance.md) | MeoBrowser L1 + Launchpad 新标签页验收记录 |
 | [minimal-browser/professional-features-roadmap.md](minimal-browser/professional-features-roadmap.md) | 面向技术/专业用户的功能规划与路线图 |
+| [minimal-browser/network-monitor-design.md](minimal-browser/network-monitor-design.md) | 网络监视器 — 侧栏/独立窗口资源监控与预览（已定稿） |
+| [minimal-browser/network-monitor-development-plan.md](minimal-browser/network-monitor-development-plan.md) | 网络监视器 — 分阶段开发计划（NM-0～NM-4） |
 | [minimal-browser/server-sync-design.md](minimal-browser/server-sync-design.md) | 云端同步 — PocketBase 自建（shortcut / form_memo；当前主方案） |
 | [minimal-browser/cloud-sync-design.md](minimal-browser/cloud-sync-design.md) | （归档）CloudKit 零自建方案；客户端已移除，改走 ServerSync |
 | [minimal-browser/cloud-sync-development-plan.md](minimal-browser/cloud-sync-development-plan.md) | 云端同步 — 分阶段开发计划（CS-0 / CS-1 / CS-3 MVP） |

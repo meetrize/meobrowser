@@ -13,6 +13,8 @@ BROWSER_ICON_NAME := AppIcon
 
 # Direct 构建默认启用程序化打开 Web Inspector（私有运行时路径）；MAS 可 `make browser MEO_ENABLE_PRIVATE_INSPECTOR_SHOW=0`
 MEO_ENABLE_PRIVATE_INSPECTOR_SHOW ?= 1
+# Direct 构建默认启用网络监视器 ResourceLoad 私有回调；可 `make browser MEO_ENABLE_PRIVATE_RESOURCE_LOAD=0`
+MEO_ENABLE_PRIVATE_RESOURCE_LOAD ?= 1
 
 SOURCES := $(SRC_DIR)/main.m $(SRC_DIR)/AppDelegate.m $(SRC_DIR)/MainWindowController.m
 BROWSER_SOURCES := $(BROWSER_SRC_DIR)/main.m \
@@ -114,6 +116,13 @@ BROWSER_SOURCES := $(BROWSER_SRC_DIR)/main.m \
                    $(BROWSER_SRC_DIR)/Developer/BrowserDOMValueSegmenter.m \
                    $(BROWSER_SRC_DIR)/Developer/BrowserDOMInspectorRowView.m \
                    $(BROWSER_SRC_DIR)/Developer/BrowserDOMInspectorPanel.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkEntry.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkPreferences.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkSession.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkResourceLoadProbe.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkCaptureService.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkBodyLoader.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkMonitorController.m \
                    $(BROWSER_SRC_DIR)/Navigation/BrowserNavigationTimeouts.m \
                    $(BROWSER_SRC_DIR)/Navigation/BrowserNavigationSession.m \
                    $(BROWSER_SRC_DIR)/Navigation/BrowserNavigationWatchdog.m \
@@ -336,7 +345,7 @@ BROWSER_INJECT_CFLAGS := -DMEO_ENABLE_INJECTION=1
 BROWSER_INJECT_LDFLAGS := -Xlinker -interposable
 endif
 
-BROWSER_CFLAGS := -Wall -Wextra $(BROWSER_OPT) -fobjc-arc $(BROWSER_INJECT_CFLAGS) -DMEO_ENABLE_PRIVATE_INSPECTOR_SHOW=$(MEO_ENABLE_PRIVATE_INSPECTOR_SHOW) -I$(BROWSER_SRC_DIR) -I$(BROWSER_SRC_DIR)/Tabs -I$(BROWSER_SRC_DIR)/ChromeActions -I$(BROWSER_SRC_DIR)/AfkMode -I$(BROWSER_SRC_DIR)/PresentationFullscreen -I$(BROWSER_SRC_DIR)/AutoScroll -I$(BROWSER_SRC_DIR)/WindowLayout -I$(BROWSER_SRC_DIR)/SplitView -I$(BROWSER_SRC_DIR)/TransparentMode -I$(BROWSER_SRC_DIR)/NewTab -I$(BROWSER_SRC_DIR)/AddressBar -I$(BROWSER_SRC_DIR)/Downloads -I$(BROWSER_SRC_DIR)/History -I$(BROWSER_SRC_DIR)/PagePack -I$(BROWSER_SRC_DIR)/Scraper -I$(BROWSER_SRC_DIR)/AIBridge -I$(BROWSER_SRC_DIR)/AIAssistant -I$(BROWSER_SRC_DIR)/AIAssistant/PageContext -I$(BROWSER_SRC_DIR)/AIAssistant/Skills -I$(BROWSER_SRC_DIR)/AIAssistant/Tasks -I$(BROWSER_SRC_DIR)/FindInPage -I$(BROWSER_SRC_DIR)/TabOverview -I$(BROWSER_SRC_DIR)/Favicon -I$(BROWSER_SRC_DIR)/LoginAssist -I$(BROWSER_SRC_DIR)/LoginAssist/FormMemo -I$(BROWSER_SRC_DIR)/LoginAssist/AssistSidebar -I$(BROWSER_SRC_DIR)/LoginAssist/Companion -I$(BROWSER_SRC_DIR)/CaptchaAssist -I$(BROWSER_SRC_DIR)/Security -I$(BROWSER_SRC_DIR)/Privacy -I$(BROWSER_SRC_DIR)/Developer -I$(BROWSER_SRC_DIR)/Navigation -I$(BROWSER_SRC_DIR)/Proxy -I$(BROWSER_SRC_DIR)/Feed -I$(BROWSER_SRC_DIR)/SyncCore -I$(BROWSER_SRC_DIR)/ServerSync -I$(BROWSER_SRC_DIR)/Translation -I$(SBKIT_DIR)
+BROWSER_CFLAGS := -Wall -Wextra $(BROWSER_OPT) -fobjc-arc $(BROWSER_INJECT_CFLAGS) -DMEO_ENABLE_PRIVATE_INSPECTOR_SHOW=$(MEO_ENABLE_PRIVATE_INSPECTOR_SHOW) -DMEO_ENABLE_PRIVATE_RESOURCE_LOAD=$(MEO_ENABLE_PRIVATE_RESOURCE_LOAD) -I$(BROWSER_SRC_DIR) -I$(BROWSER_SRC_DIR)/Tabs -I$(BROWSER_SRC_DIR)/ChromeActions -I$(BROWSER_SRC_DIR)/AfkMode -I$(BROWSER_SRC_DIR)/PresentationFullscreen -I$(BROWSER_SRC_DIR)/AutoScroll -I$(BROWSER_SRC_DIR)/WindowLayout -I$(BROWSER_SRC_DIR)/SplitView -I$(BROWSER_SRC_DIR)/TransparentMode -I$(BROWSER_SRC_DIR)/NewTab -I$(BROWSER_SRC_DIR)/AddressBar -I$(BROWSER_SRC_DIR)/Downloads -I$(BROWSER_SRC_DIR)/History -I$(BROWSER_SRC_DIR)/PagePack -I$(BROWSER_SRC_DIR)/Scraper -I$(BROWSER_SRC_DIR)/AIBridge -I$(BROWSER_SRC_DIR)/AIAssistant -I$(BROWSER_SRC_DIR)/AIAssistant/PageContext -I$(BROWSER_SRC_DIR)/AIAssistant/Skills -I$(BROWSER_SRC_DIR)/AIAssistant/Tasks -I$(BROWSER_SRC_DIR)/FindInPage -I$(BROWSER_SRC_DIR)/TabOverview -I$(BROWSER_SRC_DIR)/Favicon -I$(BROWSER_SRC_DIR)/LoginAssist -I$(BROWSER_SRC_DIR)/LoginAssist/FormMemo -I$(BROWSER_SRC_DIR)/LoginAssist/AssistSidebar -I$(BROWSER_SRC_DIR)/LoginAssist/Companion -I$(BROWSER_SRC_DIR)/CaptchaAssist -I$(BROWSER_SRC_DIR)/Security -I$(BROWSER_SRC_DIR)/Privacy -I$(BROWSER_SRC_DIR)/Developer -I$(BROWSER_SRC_DIR)/NetworkMonitor -I$(BROWSER_SRC_DIR)/Navigation -I$(BROWSER_SRC_DIR)/Proxy -I$(BROWSER_SRC_DIR)/Feed -I$(BROWSER_SRC_DIR)/SyncCore -I$(BROWSER_SRC_DIR)/ServerSync -I$(BROWSER_SRC_DIR)/Translation -I$(SBKIT_DIR)
 LDFLAGS := -framework Cocoa -framework Foundation
 BROWSER_LDFLAGS := -framework Cocoa -framework Foundation -framework WebKit -framework QuartzCore -framework ImageIO -framework Security -framework AuthenticationServices -framework Network -framework UserNotifications -framework CoreLocation -framework UniformTypeIdentifiers $(BROWSER_INJECT_LDFLAGS)
 

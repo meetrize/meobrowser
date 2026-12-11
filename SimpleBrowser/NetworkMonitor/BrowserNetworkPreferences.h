@@ -1,0 +1,23 @@
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+FOUNDATION_EXPORT NSNotificationName const BrowserNetworkPreferencesDidChangeNotification;
+
+@interface BrowserNetworkPreferences : NSObject
+
+@property (class, readonly, strong) BrowserNetworkPreferences *sharedPreferences;
+
+/// 导航时是否保留历史请求。默认 NO（对齐 DevTools：跳转/刷新清空，只留当前页）。
+@property (nonatomic, assign) BOOL preserveHistoryOnNavigation;
+@property (nonatomic, assign) BOOL captureXHRBodies; // default YES：在请求当下截获 XHR/Fetch 正文
+@property (nonatomic, assign) BOOL maskSensitiveHeaders; // default YES
+@property (nonatomic, assign) BOOL panelKeepFront; // default NO
+@property (nonatomic, assign) NSTimeInterval slowRequestThresholdMs; // default 200
+@property (nonatomic, assign) CGFloat sidebarWidth; // default 380
+@property (nonatomic, copy) NSString *windowFrameString; // NSStringFromRect
+
+@end
+
+NS_ASSUME_NONNULL_END

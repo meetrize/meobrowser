@@ -6,6 +6,7 @@
 #import "BrowserScraperSidebarController.h"
 #import "AIBridgeSidebarController.h"
 #import "BrowserAIAssistantSidebarController.h"
+#import "BrowserNetworkMonitorController.h"
 
 @implementation BrowserTrailingSidebarSlot
 
@@ -31,6 +32,9 @@
     if (self.aiAssistantSidebar.visible) {
         return BrowserTrailingSidebarKindAIAssistant;
     }
+    if (self.networkSidebar.visible) {
+        return BrowserTrailingSidebarKindNetwork;
+    }
     return BrowserTrailingSidebarKindNone;
 }
 
@@ -55,6 +59,9 @@
     }
     if (kind != BrowserTrailingSidebarKindAIAssistant && self.aiAssistantSidebar.visible) {
         [self.aiAssistantSidebar setVisible:NO animated:animated];
+    }
+    if (kind != BrowserTrailingSidebarKindNetwork && self.networkSidebar.visible) {
+        [self.networkSidebar setVisible:NO animated:animated];
     }
 }
 
@@ -121,6 +128,15 @@
     }
 }
 
+- (void)setNetworkVisible:(BOOL)visible animated:(BOOL)animated {
+    if (visible) {
+        [self hideOthersExcept:BrowserTrailingSidebarKindNetwork animated:animated];
+        [self.networkSidebar setVisible:YES animated:animated];
+    } else {
+        [self.networkSidebar setVisible:NO animated:animated];
+    }
+}
+
 - (void)hideAllAnimated:(BOOL)animated {
     if (self.notificationSidebar.visible) {
         [self.notificationSidebar setVisible:NO animated:animated];
@@ -142,6 +158,9 @@
     }
     if (self.aiAssistantSidebar.visible) {
         [self.aiAssistantSidebar setVisible:NO animated:animated];
+    }
+    if (self.networkSidebar.visible) {
+        [self.networkSidebar setVisible:NO animated:animated];
     }
 }
 

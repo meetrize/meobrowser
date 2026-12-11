@@ -7,6 +7,7 @@
 @class BrowserScraperSidebarController;
 @class AIBridgeSidebarController;
 @class BrowserAIAssistantSidebarController;
+@class BrowserNetworkMonitorController;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -19,9 +20,10 @@ typedef NS_ENUM(NSInteger, BrowserTrailingSidebarKind) {
     BrowserTrailingSidebarKindScraper = 5,
     BrowserTrailingSidebarKindAIBridge = 6,
     BrowserTrailingSidebarKindAIAssistant = 7,
+    BrowserTrailingSidebarKindNetwork = 8,
 };
 
-/// 统一管理 trailing 侧栏互斥（通知 / 助手 / 历史 / 插件 / 爬虫 / AI Bridge / AI 助手）。
+/// 统一管理 trailing 侧栏互斥（通知 / 助手 / 历史 / 插件 / 爬虫 / AI Bridge / AI 助手 / 网络监视器）。
 @interface BrowserTrailingSidebarSlot : NSObject
 
 @property (nonatomic, weak, nullable) PhoneNotificationSidebarController *notificationSidebar;
@@ -31,6 +33,7 @@ typedef NS_ENUM(NSInteger, BrowserTrailingSidebarKind) {
 @property (nonatomic, weak, nullable) BrowserScraperSidebarController *scraperSidebar;
 @property (nonatomic, weak, nullable) AIBridgeSidebarController *aiBridgeSidebar;
 @property (nonatomic, weak, nullable) BrowserAIAssistantSidebarController *aiAssistantSidebar;
+@property (nonatomic, weak, nullable) BrowserNetworkMonitorController *networkSidebar;
 @property (nonatomic, assign, readonly) BrowserTrailingSidebarKind activeKind;
 
 - (void)setNotificationVisible:(BOOL)visible animated:(BOOL)animated;
@@ -40,6 +43,7 @@ typedef NS_ENUM(NSInteger, BrowserTrailingSidebarKind) {
 - (void)setScraperVisible:(BOOL)visible animated:(BOOL)animated;
 - (void)setAIBridgeVisible:(BOOL)visible animated:(BOOL)animated;
 - (void)setAIAssistantVisible:(BOOL)visible animated:(BOOL)animated;
+- (void)setNetworkVisible:(BOOL)visible animated:(BOOL)animated;
 - (void)hideAllAnimated:(BOOL)animated;
 
 @end

@@ -83,6 +83,7 @@ MeoBrowser 不是 Chrome 的替代品，而是 **「日常浏览 + 专业工作�
 | 功能 | 说明 | 理由 |
 |------|------|------|
 | **打开 Web Inspector** | 设置「允许网页检查」+ 菜单 ⌘⌥I；降级走 Safari「开发」菜单 | 调试前端、看 Network/Console 的基础 |
+| **网络监视器** | 侧栏 / 独立窗口；资源列表 + 分类过滤 + 正文预览；方案见 [network-monitor-design.md](network-monitor-design.md) | 友好查接口/资源，不替代系统 Inspector |
 | **查看网页源代码** | 菜单 ⌘⌥U / 右键 → 新标签 DOM 快照 | 查文档结构、排查 SSR 问题 |
 | **localhost 友好** | `localhost`、`127.0.0.1`、`*.local` 默认可访问；可选「开发模式」 | 本地 dev 是开发者第一场景 |
 | **自签名证书处理** | 开发模式下允许继续访问 + 明确警告（非生产默认） | 内网/HTTPS dev 常见痛点；交互/实现方案见 [insecure-https-design.md](insecure-https-design.md) |

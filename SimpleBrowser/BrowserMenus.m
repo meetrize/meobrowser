@@ -208,6 +208,12 @@
             webInspector.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
             webInspector.target = nil;
 
+            NSMenuItem *networkMonitor = [viewMenu addItemWithTitle:@"网络监视器"
+                                                             action:@selector(toggleNetworkMonitor:)
+                                                      keyEquivalent:@"n"];
+            networkMonitor.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+            networkMonitor.target = nil;
+
             NSMenuItem *viewSource = [viewMenu addItemWithTitle:@"查看网页源代码"
                                                          action:@selector(viewPageSource:)
                                                   keyEquivalent:@"u"];

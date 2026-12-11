@@ -107,6 +107,7 @@
 #import "PhoneNotificationInboxSettings.h"
 #import "PhoneNotificationInboxStore.h"
 #import "BrowserWebInspector.h"
+#import "BrowserNetworkMonitorController.h"
 #import "BrowserDeveloperPreferences.h"
 #import "BrowserPageSource.h"
 #import "PhoneNotificationPresenter.h"
@@ -203,7 +204,7 @@ static NSImage *BrowserSecurityBadgeWarningImage(void) {
 @implementation BrowserPendingNavigationError
 @end
 
-@interface BrowserWindowController () <BrowserTabControllerDelegate, BrowserTabStripViewDelegate, BrowserLaunchpadViewDelegate, BrowserAddressBarAutocompleteControllerDelegate, BrowserDownloadManagerObserver, BrowserDownloadPanelDelegate, BrowserHistorySidebarControllerDelegate, BrowserCertificateWarningViewDelegate, BrowserNavigationErrorViewDelegate, PhoneNotificationSidebarControllerDelegate, AssistSidebarControllerDelegate, PagePackSidebarControllerDelegate, BrowserScraperSidebarControllerDelegate, AIBridgeSidebarControllerDelegate, BrowserAIAssistantSidebarControllerDelegate, BrowserProxyPanelControllerDelegate, NSWindowDelegate, NSMenuItemValidation>
+@interface BrowserWindowController () <BrowserTabControllerDelegate, BrowserTabStripViewDelegate, BrowserLaunchpadViewDelegate, BrowserAddressBarAutocompleteControllerDelegate, BrowserDownloadManagerObserver, BrowserDownloadPanelDelegate, BrowserHistorySidebarControllerDelegate, BrowserCertificateWarningViewDelegate, BrowserNavigationErrorViewDelegate, PhoneNotificationSidebarControllerDelegate, AssistSidebarControllerDelegate, PagePackSidebarControllerDelegate, BrowserScraperSidebarControllerDelegate, AIBridgeSidebarControllerDelegate, BrowserAIAssistantSidebarControllerDelegate, BrowserNetworkMonitorControllerDelegate, BrowserProxyPanelControllerDelegate, NSWindowDelegate, NSMenuItemValidation>
 - (instancetype)initWithSessionDictionary:(nullable NSDictionary *)session loadTabs:(BOOL)loadTabs;
 @property (nonatomic, strong) BrowserTabController *tabController;
 @property (nonatomic, strong) BrowserTabStripView *tabStripView;
@@ -242,6 +243,7 @@ static NSImage *BrowserSecurityBadgeWarningImage(void) {
 @property (nonatomic, strong) BrowserScraperSidebarController *scraperSidebarController;
 @property (nonatomic, strong) AIBridgeSidebarController *aiBridgeSidebarController;
 @property (nonatomic, strong) BrowserAIAssistantSidebarController *aiAssistantSidebarController;
+@property (nonatomic, strong) BrowserNetworkMonitorController *networkMonitorController;
 @property (nonatomic, strong) BrowserTrailingSidebarSlot *trailingSidebarSlot;
 @property (nonatomic, strong, nullable) NSView *notificationInboxBadgeView;
 @property (nonatomic, strong) BrowserLaunchpadView *launchpadView;
@@ -1220,6 +1222,14 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self.aiAssistantSidebarController.view setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                                                      forOrientation:NSLayoutConstraintOrientationHorizontal];
 
+    self.networkMonitorController = [[BrowserNetworkMonitorController alloc] init];
+    self.networkMonitorController.delegate = self;
+    self.networkMonitorController.view.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.networkMonitorController.view setContentHuggingPriority:NSLayoutPriorityRequired
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.networkMonitorController.view setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
+
     self.trailingSidebarSlot = [[BrowserTrailingSidebarSlot alloc] init];
     self.trailingSidebarSlot.notificationSidebar = self.notificationSidebarController;
     self.trailingSidebarSlot.assistSidebar = self.assistSidebarController;
@@ -1228,6 +1238,7 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     self.trailingSidebarSlot.scraperSidebar = self.scraperSidebarController;
     self.trailingSidebarSlot.aiBridgeSidebar = self.aiBridgeSidebarController;
     self.trailingSidebarSlot.aiAssistantSidebar = self.aiAssistantSidebarController;
+    self.trailingSidebarSlot.networkSidebar = self.networkMonitorController;
 
     self.contentRowStack = [NSStackView stackViewWithViews:@[
         self.contentContainer,
@@ -1237,7 +1248,8 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
         self.pagePackSidebarController.view,
         self.scraperSidebarController.view,
         self.aiBridgeSidebarController.view,
-        self.aiAssistantSidebarController.view
+        self.aiAssistantSidebarController.view,
+        self.networkMonitorController.view
     ]];
     self.contentRowStack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.contentRowStack.spacing = 0;
@@ -1512,6 +1524,7 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self wireChromeButton:BrowserChromeActionAIBridgeID action:@selector(toggleAIBridgeSidebar:)];
     [self wireChromeButton:BrowserChromeActionAIAssistantID action:@selector(toggleAIAssistantSidebar:)];
     [self wireChromeButton:BrowserChromeActionDOMInspectorID action:@selector(toggleDOMInspector:)];
+    [self wireChromeButton:BrowserChromeActionNetworkMonitorID action:@selector(toggleNetworkMonitor:)];
     [self wireChromeButton:BrowserChromeActionPaneSyncID action:@selector(togglePaneSync:)];
     [self wireChromeButton:BrowserChromeActionProxyID action:@selector(toggleProxyPanel:)];
 }
@@ -1713,6 +1726,9 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     if ([itemID isEqualToString:BrowserChromeActionDOMInspectorID]) {
         return self.domInspectorController.active;
     }
+    if ([itemID isEqualToString:BrowserChromeActionNetworkMonitorID]) {
+        return self.networkMonitorController.isPresented;
+    }
     return NO;
 }
 
@@ -1841,6 +1857,10 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     }
     if ([itemID isEqualToString:BrowserChromeActionDOMInspectorID]) {
         [self toggleDOMInspector:nil];
+        return;
+    }
+    if ([itemID isEqualToString:BrowserChromeActionNetworkMonitorID]) {
+        [self toggleNetworkMonitor:nil];
         return;
     }
 }
@@ -3172,6 +3192,59 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self.domInspectorController toggle:nil];
     [self.chromeActionsView setOn:self.domInspectorController.active
                          forItemID:BrowserChromeActionDOMInspectorID];
+}
+
+#pragma mark - Network Monitor
+
+- (void)toggleNetworkMonitor:(id)sender {
+    (void)sender;
+    BOOL open = !self.networkMonitorController.isPresented;
+    if (open) {
+        [self.trailingSidebarSlot setNetworkVisible:YES animated:YES];
+        BrowserTab *tab = self.tabController.selectedTab;
+        [self.networkMonitorController attachToTab:tab webView:tab.webView];
+    } else {
+        // 弹出态直接 setVisible:NO，内部会安全收起 panel，不再先 togglePopOut 再关。
+        [self.trailingSidebarSlot setNetworkVisible:NO animated:YES];
+        [self.networkMonitorController stopCaptureIfNeeded];
+    }
+    [self.chromeActionsView setOn:self.networkMonitorController.isPresented
+                         forItemID:BrowserChromeActionNetworkMonitorID];
+}
+
+- (void)networkMonitorDidRequestClose:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    // Controller 可能已自行收起；这里只同步槽位与 chrome，避免再次触发关闭重入。
+    if (self.networkMonitorController.visible) {
+        [self.trailingSidebarSlot setNetworkVisible:NO animated:YES];
+    }
+    [self.networkMonitorController stopCaptureIfNeeded];
+    [self.chromeActionsView setOn:self.networkMonitorController.isPresented
+                         forItemID:BrowserChromeActionNetworkMonitorID];
+}
+
+- (void)networkMonitor:(BrowserNetworkMonitorController *)controller didChangeWidth:(CGFloat)width {
+    (void)controller;
+    (void)width;
+}
+
+- (WKWebView *)networkMonitorCurrentWebView:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    return self.tabController.selectedTab.webView;
+}
+
+- (BrowserTab *)networkMonitorCurrentTab:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    return self.tabController.selectedTab;
+}
+
+- (void)networkMonitorDidRequestOpenWebInspector:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    [self openWebInspector:nil];
+}
+
+- (void)networkMonitorVisibilityDidChange:(BrowserNetworkMonitorController *)controller {
+    [self.chromeActionsView setOn:controller.isPresented forItemID:BrowserChromeActionNetworkMonitorID];
 }
 
 - (void)scraperSidebarDidRequestClose:(BrowserScraperSidebarController *)controller {
@@ -4785,6 +4858,9 @@ applyScraperDraftRecipe:(id)recipe {
     NSTimeInterval overlayMs = (CACurrentMediaTime() - tOverlay) * 1000.0;
     CFTimeInterval tFind = CACurrentMediaTime();
     [self.findBarController syncWithSelectedTab];
+    if (self.networkMonitorController.isPresented) {
+        [self.networkMonitorController attachToTab:selectedTab webView:selectedTab.webView];
+    }
     [self observeLoadingProgressForSelectedTab];
     NSTimeInterval findMs = (CACurrentMediaTime() - tFind) * 1000.0;
 
@@ -5164,6 +5240,11 @@ applyScraperDraftRecipe:(id)recipe {
             tab.restorableURL = publicURL;
             [self schedulePersistTabSession];
         }
+    }
+
+    // SPA pushState：无 provisional/commit，网络监视器靠 URL 变化续录。
+    if (self.networkMonitorController.isPresented) {
+        [self.networkMonitorController notifyWebViewURLChanged:webView];
     }
 
     if (webView != self.webView) {
@@ -6783,6 +6864,10 @@ static const CGFloat kBrowserPageZoomMax = 3.0;
     if (action == @selector(openWebInspector:) || action == @selector(viewPageSource:)) {
         return [self canOpenWebInspector];
     }
+    if (action == @selector(toggleNetworkMonitor:)) {
+        menuItem.state = self.networkMonitorController.isPresented ? NSControlStateValueOn : NSControlStateValueOff;
+        return YES;
+    }
     if (action == @selector(zoomIn:) ||
         action == @selector(zoomOut:) ||
         action == @selector(actualSize:) ||
@@ -8288,6 +8373,10 @@ didBecomeDownload:(WKDownload *)download {
     [self startProvisionalNavigationWatchdogForWebView:webView
                                                session:tab.navigationSession ?: session
                                                    URL:provisionalURL];
+    // 网络监视器：点击跳转 / 地址栏 / 刷新一开始就按偏好清空或换世代，后续资源进入列表。
+    if (self.networkMonitorController.isPresented) {
+        [self.networkMonitorController notifyMainDocumentNavigationStartedForWebView:webView];
+    }
 }
 
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
@@ -8300,6 +8389,9 @@ didBecomeDownload:(WKDownload *)download {
     BrowserTab *tab = [self.tabController tabForWebView:webView];
     if (![tab isMainFrameNavigation:navigation]) {
         return;
+    }
+    if (self.networkMonitorController.isPresented) {
+        [self.networkMonitorController notifyMainDocumentCommittedForWebView:webView];
     }
     if (tab.tabID) {
         [[AIPageContextStore sharedStore] markStaleForTabID:tab.tabID];

@@ -27,6 +27,7 @@ NSString * const BrowserChromeActionPageScraperID = @"pageScraper";
 NSString * const BrowserChromeActionAIBridgeID = @"aiBridge";
 NSString * const BrowserChromeActionAIAssistantID = @"aiAssistant";
 NSString * const BrowserChromeActionDOMInspectorID = @"domInspector";
+NSString * const BrowserChromeActionNetworkMonitorID = @"networkMonitor";
 NSString * const BrowserChromeActionPaneSyncID = @"paneSync";
 NSString * const BrowserChromeActionProxyID = @"proxy";
 
@@ -226,6 +227,12 @@ NSString * const BrowserChromeActionMoreMenuID = @"moreMenu";
                                onSymbolName:@"viewfinder.circle.fill"
                                     toolTip:@"DOM 探针"
                                   onToolTip:@"退出 DOM 探针"
+                                    toggles:YES],
+        [BrowserChromeActionItem itemWithID:BrowserChromeActionNetworkMonitorID
+                                 symbolName:@"point.3.connected.trianglepath.dotted"
+                               onSymbolName:nil
+                                    toolTip:@"网络监视器"
+                                  onToolTip:nil
                                     toggles:YES],
         [BrowserChromeActionItem itemWithID:BrowserChromeActionPaneSyncID
                                  symbolName:@"arrow.left.and.right"
