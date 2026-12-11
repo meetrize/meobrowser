@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -75,10 +76,16 @@ FOUNDATION_EXPORT BrowserNetworkResourceType BrowserNetworkResourceTypeFromIniti
 @property (nonatomic, readonly) NSString *shortName;
 /// 列表详细模式第二行：完整 path（含 query）。
 @property (nonatomic, readonly) NSString *pathForList;
+/// 不含主机的相对路径（如 `/assets/a/b.png`），供精简列表主标题。
+@property (nonatomic, readonly) NSString *relativePathForList;
 @property (nonatomic, readonly) NSString *host;
+/// 方法单字母：GET→G、POST→P、PUT→U、DELETE→D…
+@property (nonatomic, readonly) NSString *methodLetter;
 @property (nonatomic, readonly) NSString *displayStatus;
 @property (nonatomic, readonly) NSString *displaySize;
 @property (nonatomic, readonly) NSString *displayDuration;
+/// 方法方块背景色：按状态码区分（2xx 绿、4xx 橙、5xx 红、无状态灰等）。
+@property (nonatomic, readonly, strong) NSColor *methodBadgeColor;
 @property (nonatomic, readonly, getter=isTextLike) BOOL textLike;
 @property (nonatomic, readonly, getter=isImageLike) BOOL imageLike;
 @property (nonatomic, readonly, getter=isHTMLLike) BOOL HTMLLike;

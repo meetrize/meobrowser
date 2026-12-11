@@ -19,10 +19,18 @@ FOUNDATION_EXPORT NSNotificationName const BrowserNetworkPreferencesDidChangeNot
 @property (nonatomic, copy) NSString *windowFrameString; // NSStringFromRect
 /// 资源列表精简模式（单行）。默认 YES。
 @property (nonatomic, assign) BOOL listCompactMode;
+/// 资源列表按时间倒序（最新在上）。默认 YES。
+@property (nonatomic, assign) BOOL listNewestFirst;
 /// 弹出窗口中左侧资源列表宽度。默认 200；拖分栏后记住。
 @property (nonatomic, assign) CGFloat listPaneWidth;
 /// 侧栏上下分割时列表区高度。默认 160；拖分栏后记住。
 @property (nonatomic, assign) CGFloat listPaneHeight;
+/// URL 排除关键词（子串模糊匹配，大小写不敏感）。命中则不出现在资源列表。
+@property (nonatomic, copy) NSArray<NSString *> *urlExcludePatterns;
+
+- (BOOL)urlStringIsExcluded:(nullable NSString *)urlString;
+- (void)addURLExcludePattern:(NSString *)pattern;
+- (void)removeURLExcludePattern:(NSString *)pattern;
 
 @end
 

@@ -11,8 +11,10 @@ static NSString * const kSlowKey = @"MeoBrowserNetworkSlowRequestThresholdMs";
 static NSString * const kWidthKey = @"MeoBrowserNetworkSidebarWidth";
 static NSString * const kFrameKey = @"MeoBrowserNetworkWindowFrame";
 static NSString * const kListCompactKey = @"MeoBrowserNetworkListCompactMode";
+static NSString * const kListNewestFirstKey = @"MeoBrowserNetworkListNewestFirst";
 static NSString * const kListPaneWidthKey = @"MeoBrowserNetworkListPaneWidth";
 static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
+static NSString * const kURLExcludeKey = @"MeoBrowserNetworkURLExcludePatterns";
 
 @implementation BrowserNetworkPreferences
 
@@ -43,10 +45,22 @@ static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
         _windowFrameString = [[d stringForKey:kFrameKey] copy] ?: @"";
         id compact = [d objectForKey:kListCompactKey];
         _listCompactMode = (compact == nil) ? YES : [d boolForKey:kListCompactKey];
+        id newestFirst = [d objectForKey:kListNewestFirstKey];
+        _listNewestFirst = (newestFirst == nil) ? YES : [d boolForKey:kListNewestFirstKey];
         double lw = [d doubleForKey:kListPaneWidthKey];
         _listPaneWidth = (lw >= 140) ? lw : 200.0;
         double lh = [d doubleForKey:kListPaneHeightKey];
         _listPaneHeight = (lh >= 100) ? lh : 160.0;
+        NSArray *ex = [d arrayForKey:kURLExcludeKey];
+        NSMutableArray<NSString *> *clean = [NSMutableArray array];
+        if ([ex isKindOfClass:[NSArray class]]) {
+            for (id item in ex) {
+                if (![item isKindOfClass:[NSString class]]) continue;
+                NSString *s = [(NSString *)item stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (s.length) [clean addObject:s];
+            }
+        }
+        _urlExcludePatterns = [clean copy];
     }
     return self;
 }
@@ -112,6 +126,13 @@ static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
     [self notify];
 }
 
+- (void)setListNewestFirst:(BOOL)listNewestFirst {
+    if (_listNewestFirst == listNewestFirst) return;
+    _listNewestFirst = listNewestFirst;
+    [NSUserDefaults.standardUserDefaults setBool:listNewestFirst forKey:kListNewestFirstKey];
+    [self notify];
+}
+
 - (void)setListPaneWidth:(CGFloat)listPaneWidth {
     CGFloat clamped = MAX(140.0, MIN(520.0, listPaneWidth));
     if (fabs(_listPaneWidth - clamped) < 0.5) return;
@@ -124,6 +145,57 @@ static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
     if (fabs(_listPaneHeight - clamped) < 0.5) return;
     _listPaneHeight = clamped;
     [NSUserDefaults.standardUserDefaults setDouble:clamped forKey:kListPaneHeightKey];
+}
+
+- (void)setUrlExcludePatterns:(NSArray<NSString *> *)urlExcludePatterns {
+    NSMutableArray<NSString *> *clean = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (id item in urlExcludePatterns ?: @[]) {
+        if (![item isKindOfClass:[NSString class]]) continue;
+        NSString *s = [(NSString *)item stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (s.length == 0) continue;
+        NSString *key = s.lowercaseString;
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        [clean addObject:s];
+    }
+    if ([_urlExcludePatterns isEqualToArray:clean]) return;
+    _urlExcludePatterns = [clean copy];
+    [NSUserDefaults.standardUserDefaults setObject:_urlExcludePatterns forKey:kURLExcludeKey];
+    [self notify];
+}
+
+- (BOOL)urlStringIsExcluded:(NSString *)urlString {
+    if (urlString.length == 0 || self.urlExcludePatterns.count == 0) return NO;
+    NSString *hay = urlString.lowercaseString;
+    for (NSString *pattern in self.urlExcludePatterns) {
+        NSString *needle = pattern.lowercaseString;
+        if (needle.length && [hay containsString:needle]) return YES;
+    }
+    return NO;
+}
+
+- (void)addURLExcludePattern:(NSString *)pattern {
+    NSString *s = [pattern stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (s.length == 0) return;
+    NSString *key = s.lowercaseString;
+    for (NSString *existing in self.urlExcludePatterns) {
+        if ([existing.lowercaseString isEqualToString:key]) return;
+    }
+    NSMutableArray<NSString *> *next = [self.urlExcludePatterns mutableCopy] ?: [NSMutableArray array];
+    [next addObject:s];
+    self.urlExcludePatterns = next;
+}
+
+- (void)removeURLExcludePattern:(NSString *)pattern {
+    NSString *key = pattern.lowercaseString ?: @"";
+    if (key.length == 0) return;
+    NSMutableArray<NSString *> *next = [NSMutableArray array];
+    for (NSString *existing in self.urlExcludePatterns) {
+        if ([existing.lowercaseString isEqualToString:key]) continue;
+        [next addObject:existing];
+    }
+    self.urlExcludePatterns = next;
 }
 
 @end

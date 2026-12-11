@@ -155,12 +155,34 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
     NSURL *url = self.urlString.length ? [NSURL URLWithString:self.urlString] : nil;
     if (!url) return self.urlString.length ? self.urlString : @"—";
     NSString *path = url.path.length ? url.path : @"/";
+    if (![path hasPrefix:@"/"]) {
+        path = [@"/" stringByAppendingString:path];
+    }
     if (url.query.length > 0) {
         path = [path stringByAppendingFormat:@"?%@", url.query];
     }
-    // 无 host 时仍尽量给出可辨路径
-    if ([path isEqualToString:@"/"] && url.host.length) {
-        return [NSString stringWithFormat:@"%@/", url.host];
+    return path;
+}
+
+- (NSString *)relativePathForList {
+    NSURL *url = self.urlString.length ? [NSURL URLWithString:self.urlString] : nil;
+    if (!url) {
+        // 非标准 URL：尽量剥掉 scheme://host 前缀
+        NSString *raw = self.urlString ?: @"—";
+        NSRange scheme = [raw rangeOfString:@"://"];
+        if (scheme.location != NSNotFound) {
+            NSUInteger hostStart = NSMaxRange(scheme);
+            NSRange slash = [raw rangeOfString:@"/" options:0 range:NSMakeRange(hostStart, raw.length - hostStart)];
+            if (slash.location != NSNotFound) {
+                return [raw substringFromIndex:slash.location];
+            }
+            return @"/";
+        }
+        return raw.length ? raw : @"—";
+    }
+    NSString *path = url.path.length ? url.path : @"/";
+    if (![path hasPrefix:@"/"]) {
+        path = [@"/" stringByAppendingString:path];
     }
     return path;
 }
@@ -168,6 +190,45 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
 - (NSString *)host {
     NSURL *url = self.urlString.length ? [NSURL URLWithString:self.urlString] : nil;
     return url.host ?: @"";
+}
+
+- (NSString *)methodLetter {
+    NSString *m = self.method.uppercaseString ?: @"GET";
+    if ([m isEqualToString:@"GET"]) return @"G";
+    if ([m isEqualToString:@"POST"]) return @"P";
+    if ([m isEqualToString:@"PUT"]) return @"U";
+    if ([m isEqualToString:@"DELETE"]) return @"D";
+    if ([m isEqualToString:@"HEAD"]) return @"H";
+    if ([m isEqualToString:@"OPTIONS"]) return @"O";
+    if ([m isEqualToString:@"PATCH"]) return @"A";
+    if ([m isEqualToString:@"CONNECT"]) return @"C";
+    if ([m isEqualToString:@"TRACE"]) return @"T";
+    return m.length ? [m substringToIndex:1] : @"?";
+}
+
+- (NSColor *)methodBadgeColor {
+    if (self.failed) {
+        return [NSColor systemRedColor];
+    }
+    NSInteger code = self.statusCode;
+    if (code <= 0) {
+        // 尚无状态 / 进行中
+        return [NSColor systemGrayColor];
+    }
+    if (code >= 200 && code < 300) {
+        return [NSColor systemGreenColor];
+    }
+    if (code >= 300 && code < 400) {
+        return [NSColor systemBlueColor];
+    }
+    if (code >= 400 && code < 500) {
+        // 404 等客户端错误
+        return [NSColor systemOrangeColor];
+    }
+    if (code >= 500) {
+        return [NSColor systemRedColor];
+    }
+    return [NSColor systemGrayColor];
 }
 
 - (NSString *)displayStatus {

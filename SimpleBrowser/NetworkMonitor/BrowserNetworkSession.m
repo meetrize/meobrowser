@@ -253,9 +253,11 @@ static const NSUInteger kMaxEntries = 2000;
 
 - (NSArray<BrowserNetworkEntry *> *)filteredEntries {
     NSString *q = self.filterQuery.lowercaseString ?: @"";
-    NSTimeInterval slow = [BrowserNetworkPreferences sharedPreferences].slowRequestThresholdMs;
+    BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
+    NSTimeInterval slow = prefs.slowRequestThresholdMs;
     NSMutableArray<BrowserNetworkEntry *> *out = [NSMutableArray array];
     for (BrowserNetworkEntry *e in self.entries) {
+        if ([prefs urlStringIsExcluded:e.urlString]) continue;
         if (![self entry:e matchesFilterType:self.filterType]) continue;
         if (self.filterFailuresOnly && !(e.failed || e.statusCode >= 400)) continue;
         if (self.filterThirdPartyOnly) {
@@ -264,6 +266,15 @@ static const NSUInteger kMaxEntries = 2000;
             if (docHost.length == 0 || host.length == 0 || [host isEqualToString:docHost]) continue;
         }
         if (self.filterSlowOnly && e.durationMs < slow) continue;
+        if (self.filterCachedOnly && !e.fromCache) continue;
+        if (self.filterRedirectsOnly
+            && !(e.statusCode >= 300 && e.statusCode < 400)) continue;
+        if (self.filterMutatingOnly) {
+            NSString *m = e.method.uppercaseString ?: @"GET";
+            if ([m isEqualToString:@"GET"] || [m isEqualToString:@"HEAD"] || [m isEqualToString:@"OPTIONS"]) {
+                continue;
+            }
+        }
         if (q.length > 0) {
             NSString *hay = [[NSString stringWithFormat:@"%@ %@ %@", e.urlString ?: @"", e.host ?: @"", e.shortName ?: @""] lowercaseString];
             if (q.length && [q containsString:@"*"]) {
@@ -285,6 +296,10 @@ static const NSUInteger kMaxEntries = 2000;
             }
         }
         [out addObject:e];
+    }
+    // 存储仍按追加顺序（旧→新）；展示默认倒序，最新在上。
+    if (prefs.listNewestFirst && out.count > 1) {
+        return [[out reverseObjectEnumerator] allObjects];
     }
     return out;
 }

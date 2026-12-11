@@ -30,6 +30,9 @@ typedef NS_ENUM(NSInteger, BrowserNetworkFilterType) {
 @property (nonatomic, assign) BOOL filterFailuresOnly;
 @property (nonatomic, assign) BOOL filterThirdPartyOnly;
 @property (nonatomic, assign) BOOL filterSlowOnly;
+@property (nonatomic, assign) BOOL filterCachedOnly;     // 来自缓存
+@property (nonatomic, assign) BOOL filterRedirectsOnly;  // 3xx
+@property (nonatomic, assign) BOOL filterMutatingOnly;   // POST/PUT/PATCH/DELETE
 @property (nonatomic, assign) NSInteger detailSegment; // 0摘要 1标头 2预览
 
 - (instancetype)initWithTabID:(NSUUID *)tabID;
