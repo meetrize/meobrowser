@@ -15,6 +15,36 @@
 static const CGFloat kSidebarMinWidth = 320.0;
 static const CGFloat kSidebarMaxWidth = 560.0;
 static const CGFloat kResizeHandleWidth = 8.0;
+/// 侧栏窄于此宽度时，类型 Chip 只留「全部|文档|XHR|JS」，其余进「更多」。
+static const CGFloat kTypeChipsCompactWidth = 460.0;
+
+/// 展示顺序：全部 → 文档 → XHR → JS → CSS → 图片 → 字体 → 其他
+static NSArray<NSNumber *> *BN_TypeChipFullOrder(void) {
+    return @[
+        @(BrowserNetworkFilterTypeAll),
+        @(BrowserNetworkFilterTypeDocument),
+        @(BrowserNetworkFilterTypeXHR),
+        @(BrowserNetworkFilterTypeScript),
+        @(BrowserNetworkFilterTypeStylesheet),
+        @(BrowserNetworkFilterTypeImage),
+        @(BrowserNetworkFilterTypeFont),
+        @(BrowserNetworkFilterTypeOther),
+    ];
+}
+
+static NSString *BN_FilterTypeChipLabel(BrowserNetworkFilterType type) {
+    switch (type) {
+        case BrowserNetworkFilterTypeAll: return @"全部";
+        case BrowserNetworkFilterTypeDocument: return @"文档";
+        case BrowserNetworkFilterTypeXHR: return @"XHR";
+        case BrowserNetworkFilterTypeScript: return @"JS";
+        case BrowserNetworkFilterTypeStylesheet: return @"CSS";
+        case BrowserNetworkFilterTypeImage: return @"图片";
+        case BrowserNetworkFilterTypeFont: return @"字体";
+        case BrowserNetworkFilterTypeOther: return @"其他";
+    }
+    return @"全部";
+}
 /// 预览区默认只排这么多字符；超过则需用户点「显示全部」。
 static const NSUInteger kSoftPreviewChars = 48 * 1024;
 /// 超过此长度不做 JSON pretty / sizeToFit。
@@ -85,11 +115,17 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 @property (nonatomic, strong) NSButton *clearButton;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSSegmentedControl *typeChips;
+@property (nonatomic, strong) NSButton *typeMoreButton; // 窄侧栏：JS 之后的类型收进「更多」
+@property (nonatomic, strong) NSStackView *typeChipRow;
+@property (nonatomic, copy) NSArray<NSNumber *> *typeChipMapping; // 当前 Chip 段 → BrowserNetworkFilterType
+@property (nonatomic, assign) BOOL typeChipsCompactMode;
 @property (nonatomic, strong) NSView *listColumn; // 过滤行 + 列表（仅占左侧）
 @property (nonatomic, strong) NSStackView *listFilterRow;
 @property (nonatomic, strong) NSButton *detailModeCheckbox; // 勾选=详细；默认未勾选=精简
 @property (nonatomic, strong) NSButton *sortOrderButton; // 时间倒序（最新在上）切换
+@property (nonatomic, strong) NSView *filterFieldHost;
 @property (nonatomic, strong) SBTextField *filterField;
+@property (nonatomic, strong) NSButton *filterClearButton;
 @property (nonatomic, strong) NSButton *excludeButton;
 @property (nonatomic, strong, nullable) NSPopover *excludePopover;
 @property (nonatomic, strong, nullable) NSViewController *excludePopoverController;
@@ -327,17 +363,41 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     [self.moreButton.widthAnchor constraintEqualToConstant:20].active = YES;
     [self.moreButton.heightAnchor constraintEqualToConstant:20].active = YES;
 
-    self.typeChips = [NSSegmentedControl segmentedControlWithLabels:@[ @"全部", @"文档", @"CSS", @"图片", @"字体", @"JS", @"XHR", @"其他" ]
-                                                       trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                             target:self
-                                                             action:@selector(typeChipChanged:)];
+    self.typeChips = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
     self.typeChips.translatesAutoresizingMaskIntoConstraints = NO;
     self.typeChips.segmentStyle = NSSegmentStyleRounded;
-    self.typeChips.controlSize = NSControlSizeSmall;
-    self.typeChips.selectedSegment = 0;
-    // 窄侧栏里不强制撑开：允许压缩
+    self.typeChips.controlSize = NSControlSizeMini;
+    self.typeChips.font = [NSFont systemFontOfSize:10];
+    self.typeChips.target = self;
+    self.typeChips.action = @selector(typeChipChanged:);
+    self.typeChips.trackingMode = NSSegmentSwitchTrackingSelectOne;
     [self.typeChips setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.typeChips setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                               forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.typeMoreButton = [NSButton buttonWithTitle:@"更多" target:self action:@selector(typeMoreClicked:)];
+    self.typeMoreButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.typeMoreButton.bezelStyle = NSBezelStyleRounded;
+    self.typeMoreButton.controlSize = NSControlSizeMini;
+    self.typeMoreButton.font = [NSFont systemFontOfSize:10];
+    self.typeMoreButton.toolTip = @"更多资源类型";
+    [self.typeMoreButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.typeMoreButton setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.typeChipRow = [NSStackView stackViewWithViews:@[ self.typeChips, self.typeMoreButton ]];
+    self.typeChipRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    self.typeChipRow.alignment = NSLayoutAttributeCenterY;
+    self.typeChipRow.spacing = 3;
+    self.typeChipRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.typeChipRow setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                               forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.typeChipMapping = @[];
+    self.typeChipsCompactMode = NO;
+    [self rebuildTypeChipsAnimated:NO];
 
     NSStackView *topTools = [NSStackView stackViewWithViews:@[
         self.popButton, self.pauseButton, self.clearButton, self.moreButton, self.closeButton
@@ -353,20 +413,70 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                    forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     [self.topBar addSubview:self.domProbeButton];
-    [self.topBar addSubview:self.typeChips];
+    [self.topBar addSubview:self.typeChipRow];
     [self.topBar addSubview:topTools];
     [self syncDOMProbeButtonState];
+
+    self.filterFieldHost = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.filterFieldHost.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.filterFieldHost setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self.filterFieldHost setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     self.filterField = [SBTextField standardField];
     self.filterField.translatesAutoresizingMaskIntoConstraints = NO;
     self.filterField.placeholderString = @"过滤路径、主机…";
     self.filterField.delegate = self;
-    self.filterField.controlSize = NSControlSizeSmall;
+    self.filterField.controlSize = NSControlSizeMini;
     self.filterField.font = [NSFont systemFontOfSize:11];
+    // 矮框：垂直居中，勿再加高 height 来「修裁切」
+    self.filterField.centersCompactTextWhenIdle = YES;
+    self.filterField.centersCompactTextWhenEditing = YES;
     ((NSTextField *)self.filterField).target = self;
     ((NSTextField *)self.filterField).action = @selector(filterChanged:);
     [self.filterField setContentHuggingPriority:NSLayoutPriorityDefaultLow
                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    self.filterClearButton = [NSButton buttonWithTitle:@"" target:self action:@selector(filterClearClicked:)];
+    self.filterClearButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.filterClearButton.bezelStyle = NSBezelStyleInline;
+    self.filterClearButton.bordered = NO;
+    self.filterClearButton.hidden = YES;
+    self.filterClearButton.toolTip = @"清除过滤";
+    self.filterClearButton.imagePosition = NSImageOnly;
+    if (@available(macOS 11.0, *)) {
+        NSImage *clearImg = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+                                      accessibilityDescription:@"清除"];
+        if (@available(macOS 12.0, *)) {
+            NSImageSymbolConfiguration *cfg =
+                [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightRegular];
+            clearImg = [clearImg imageWithSymbolConfiguration:cfg];
+        }
+        self.filterClearButton.image = clearImg;
+    } else {
+        self.filterClearButton.title = @"×";
+        self.filterClearButton.imagePosition = NSNoImage;
+        self.filterClearButton.font = [NSFont systemFontOfSize:11];
+    }
+    if (@available(macOS 10.14, *)) {
+        self.filterClearButton.contentTintColor = [NSColor secondaryLabelColor];
+    }
+
+    [self.filterFieldHost addSubview:self.filterField];
+    [self.filterFieldHost addSubview:self.filterClearButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.filterField.topAnchor constraintEqualToAnchor:self.filterFieldHost.topAnchor],
+        [self.filterField.bottomAnchor constraintEqualToAnchor:self.filterFieldHost.bottomAnchor],
+        [self.filterField.leadingAnchor constraintEqualToAnchor:self.filterFieldHost.leadingAnchor],
+        [self.filterField.trailingAnchor constraintEqualToAnchor:self.filterFieldHost.trailingAnchor],
+        [self.filterClearButton.trailingAnchor constraintEqualToAnchor:self.filterFieldHost.trailingAnchor constant:-4],
+        [self.filterClearButton.centerYAnchor constraintEqualToAnchor:self.filterFieldHost.centerYAnchor],
+        [self.filterClearButton.widthAnchor constraintEqualToConstant:14],
+        [self.filterClearButton.heightAnchor constraintEqualToConstant:14],
+        [self.filterFieldHost.heightAnchor constraintEqualToConstant:20],
+    ]];
+    [self syncFilterClearButton];
 
     self.excludeButton = [self makeIconButton:@"eye.slash" tooltip:@"排除规则" action:@selector(excludeButtonClicked:)];
     self.excludeRows = @[];
@@ -420,7 +530,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                             forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     self.listFilterRow = [NSStackView stackViewWithViews:@[
-        self.filterField, filterIconCluster,
+        self.filterFieldHost, filterIconCluster,
         self.preserveHistoryButton, self.detailModeCheckbox
     ]];
     self.listFilterRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -478,7 +588,8 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     self.detailTabs.translatesAutoresizingMaskIntoConstraints = NO;
     self.detailTabs.selectedSegment = 0;
     self.detailTabs.segmentStyle = NSSegmentStyleRounded;
-    self.detailTabs.controlSize = NSControlSizeSmall;
+    self.detailTabs.controlSize = NSControlSizeMini;
+    self.detailTabs.font = [NSFont systemFontOfSize:10];
     if (@available(macOS 10.13, *)) {
         self.detailTabs.segmentDistribution = NSSegmentDistributionFillEqually;
     }
@@ -707,17 +818,16 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 
         [self.domProbeButton.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:4],
         [self.domProbeButton.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
-        [self.typeChips.leadingAnchor constraintEqualToAnchor:self.domProbeButton.trailingAnchor constant:4],
-        [self.typeChips.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
+        [self.typeChipRow.leadingAnchor constraintEqualToAnchor:self.domProbeButton.trailingAnchor constant:4],
+        [self.typeChipRow.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
         [topTools.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-4],
         [topTools.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
-        [self.typeChips.trailingAnchor constraintLessThanOrEqualToAnchor:topTools.leadingAnchor constant:-8],
+        [self.typeChipRow.trailingAnchor constraintLessThanOrEqualToAnchor:topTools.leadingAnchor constant:-8],
 
         [self.listFilterRow.topAnchor constraintEqualToAnchor:self.listColumn.topAnchor constant:4],
         [self.listFilterRow.leadingAnchor constraintEqualToAnchor:self.listColumn.leadingAnchor constant:6],
         [self.listFilterRow.trailingAnchor constraintEqualToAnchor:self.listColumn.trailingAnchor constant:-6],
-        [self.listFilterRow.heightAnchor constraintEqualToConstant:26],
-        [self.filterField.heightAnchor constraintEqualToConstant:24],
+        [self.listFilterRow.heightAnchor constraintEqualToConstant:22],
 
         [self.listScroll.topAnchor constraintEqualToAnchor:self.listFilterRow.bottomAnchor constant:4],
         [self.listScroll.leadingAnchor constraintEqualToAnchor:self.listColumn.leadingAnchor],
@@ -797,6 +907,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     CGFloat next = MIN(kSidebarMaxWidth, MAX(kSidebarMinWidth, width));
     self.currentWidth = next;
     self.widthConstraint.constant = next;
+    [self rebuildTypeChipsAnimated:NO];
 }
 
 #pragma mark - NSSplitViewDelegate
@@ -964,6 +1075,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     if (visible) {
         self.currentWidth = [BrowserNetworkPreferences sharedPreferences].sidebarWidth;
         self.view.hidden = NO;
+        [self rebuildTypeChipsAnimated:NO];
         [self ensureCaptureStarted];
         [self reloadListPreservingSelection];
         [self syncDOMProbeButtonState];
@@ -1045,6 +1157,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 
     self.panel = panel;
     self.poppedOut = YES;
+    [self rebuildTypeChipsAnimated:NO];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf applySavedListPaneSize];
@@ -1076,6 +1189,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     self.poppedOut = NO;
     [self reclaimChromeRootToSidebarHost];
     self.panel = nil;
+    [self rebuildTypeChipsAnimated:NO];
 
     if (panel) {
         [panel orderOut:nil];
@@ -1257,10 +1371,130 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     [self.activeSession clear];
 }
 
+#pragma mark - Type Chips
+
+- (BOOL)shouldUseCompactTypeChips {
+    if (self.poppedOut) return NO;
+    return self.currentWidth < kTypeChipsCompactWidth;
+}
+
+- (NSArray<NSNumber *> *)typeChipOverflowOrder {
+    // JS 之后：CSS / 图片 / 字体 / 其他
+    return @[
+        @(BrowserNetworkFilterTypeStylesheet),
+        @(BrowserNetworkFilterTypeImage),
+        @(BrowserNetworkFilterTypeFont),
+        @(BrowserNetworkFilterTypeOther),
+    ];
+}
+
+- (void)rebuildTypeChipsAnimated:(BOOL)animated {
+    (void)animated;
+    BOOL compact = [self shouldUseCompactTypeChips];
+    NSArray<NSNumber *> *full = BN_TypeChipFullOrder();
+    NSArray<NSNumber *> *mapping = compact
+        ? [full subarrayWithRange:NSMakeRange(0, 4)]
+        : full;
+
+    BOOL mappingChanged = ![mapping isEqualToArray:self.typeChipMapping ?: @[]];
+    BOOL modeChanged = (compact != self.typeChipsCompactMode);
+    if (!mappingChanged && !modeChanged && self.typeChips.segmentCount == (NSInteger)mapping.count) {
+        [self syncTypeChipsSelectionFromSession];
+        return;
+    }
+
+    self.typeChipsCompactMode = compact;
+    self.typeChipMapping = mapping;
+    self.typeMoreButton.hidden = !compact;
+
+    self.typeChips.segmentCount = (NSInteger)mapping.count;
+    for (NSInteger i = 0; i < (NSInteger)mapping.count; i++) {
+        BrowserNetworkFilterType t = (BrowserNetworkFilterType)mapping[(NSUInteger)i].integerValue;
+        [self.typeChips setLabel:BN_FilterTypeChipLabel(t) forSegment:i];
+        [self.typeChips setWidth:0 forSegment:i]; // 按内容自适应
+    }
+    self.typeChips.font = [NSFont systemFontOfSize:10];
+    self.typeChips.controlSize = NSControlSizeMini;
+    [self syncTypeChipsSelectionFromSession];
+}
+
+- (NSInteger)segmentIndexForFilterType:(BrowserNetworkFilterType)type {
+    for (NSInteger i = 0; i < (NSInteger)self.typeChipMapping.count; i++) {
+        if (self.typeChipMapping[(NSUInteger)i].integerValue == type) return i;
+    }
+    return -1;
+}
+
+- (void)syncTypeChipsSelectionFromSession {
+    BrowserNetworkFilterType type = self.activeSession
+        ? self.activeSession.filterType
+        : BrowserNetworkFilterTypeAll;
+    NSInteger idx = [self segmentIndexForFilterType:type];
+    if (idx >= 0) {
+        self.typeChips.selectedSegment = idx;
+    } else {
+        // 当前类型在「更多」里：Chip 不选中主段
+        self.typeChips.selectedSegment = -1;
+    }
+    [self syncTypeMoreButtonForFilterType:type];
+}
+
+- (void)syncTypeMoreButtonForFilterType:(BrowserNetworkFilterType)type {
+    if (self.typeMoreButton.hidden) return;
+    BOOL inOverflow = NO;
+    for (NSNumber *n in [self typeChipOverflowOrder]) {
+        if (n.integerValue == type) { inOverflow = YES; break; }
+    }
+    if (inOverflow) {
+        self.typeMoreButton.title = BN_FilterTypeChipLabel(type);
+        if (@available(macOS 10.14, *)) {
+            self.typeMoreButton.contentTintColor = [NSColor controlAccentColor];
+        }
+    } else {
+        self.typeMoreButton.title = @"更多";
+        if (@available(macOS 10.14, *)) {
+            self.typeMoreButton.contentTintColor = nil;
+        }
+    }
+}
+
 - (void)typeChipChanged:(id)sender {
     (void)sender;
     if (!self.activeSession) return;
-    self.activeSession.filterType = (BrowserNetworkFilterType)self.typeChips.selectedSegment;
+    NSInteger seg = self.typeChips.selectedSegment;
+    if (seg < 0 || seg >= (NSInteger)self.typeChipMapping.count) return;
+    BrowserNetworkFilterType type =
+        (BrowserNetworkFilterType)self.typeChipMapping[(NSUInteger)seg].integerValue;
+    self.activeSession.filterType = type;
+    [self syncTypeMoreButtonForFilterType:type];
+    [self reloadListPreservingSelection];
+}
+
+- (void)typeMoreClicked:(id)sender {
+    (void)sender;
+    BrowserNetworkFilterType current = self.activeSession
+        ? self.activeSession.filterType
+        : BrowserNetworkFilterTypeAll;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"更多类型"];
+    for (NSNumber *n in [self typeChipOverflowOrder]) {
+        BrowserNetworkFilterType t = (BrowserNetworkFilterType)n.integerValue;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:BN_FilterTypeChipLabel(t)
+                                                      action:@selector(typeMoreMenuSelected:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = n;
+        item.state = (t == current) ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:item];
+    }
+    [NSMenu popUpContextMenu:menu withEvent:NSApp.currentEvent forView:self.typeMoreButton];
+}
+
+- (void)typeMoreMenuSelected:(id)sender {
+    NSMenuItem *item = [sender isKindOfClass:[NSMenuItem class]] ? sender : nil;
+    NSNumber *n = [item.representedObject isKindOfClass:[NSNumber class]] ? item.representedObject : nil;
+    if (!n || !self.activeSession) return;
+    self.activeSession.filterType = (BrowserNetworkFilterType)n.integerValue;
+    [self syncTypeChipsSelectionFromSession];
     [self reloadListPreservingSelection];
 }
 
@@ -1304,11 +1538,26 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     }
 }
 
+- (void)syncFilterClearButton {
+    BOOL hasText = self.filterField.stringValue.length > 0;
+    self.filterClearButton.hidden = !hasText;
+    self.filterField.trailingContentInset = hasText ? 18.0 : 0.0;
+    [self.filterField syncFieldEditorFrameWithContentInsets];
+}
+
 - (void)filterChanged:(id)sender {
     (void)sender;
+    [self syncFilterClearButton];
     if (!self.activeSession) return;
     self.activeSession.filterQuery = self.filterField.stringValue ?: @"";
     [self reloadListPreservingSelection];
+}
+
+- (void)filterClearClicked:(id)sender {
+    (void)sender;
+    self.filterField.stringValue = @"";
+    [self filterChanged:nil];
+    [self.filterField.window makeFirstResponder:self.filterField];
 }
 
 - (void)controlTextDidChange:(NSNotification *)obj {
@@ -1869,8 +2118,9 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 - (void)syncFilterUIFromSession {
     BrowserNetworkSession *s = self.activeSession;
     if (!s) return;
-    self.typeChips.selectedSegment = (NSInteger)s.filterType;
+    [self rebuildTypeChipsAnimated:NO];
     self.filterField.stringValue = s.filterQuery ?: @"";
+    [self syncFilterClearButton];
     [self syncQuickFilterButtonState];
     // 旧版曾有「响应/时序」段索引，越界则回摘要。
     NSInteger seg = s.detailSegment;
@@ -1983,12 +2233,28 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     }
 
     BOOL compact = [BrowserNetworkPreferences sharedPreferences].listCompactMode;
-    //  bump 版本号以免旧 cell 布局残留
-    NSString *cid = compact ? @"netRowCompact.v2" : @"netRowDetail.v2";
+    // bump 版本号以免旧 cell 布局残留
+    NSString *cid = compact ? @"netRowCompact.v4" : @"netRowDetail.v4";
     NSTableCellView *cell = [tableView makeViewWithIdentifier:cid owner:self];
     if (!cell) {
         cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
         cell.identifier = cid;
+
+        NSTextField *timeLabel = [NSTextField labelWithString:@""];
+        timeLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        timeLabel.editable = NO;
+        timeLabel.bezeled = NO;
+        timeLabel.drawsBackground = NO;
+        timeLabel.alignment = NSTextAlignmentRight;
+        timeLabel.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
+        timeLabel.textColor = [NSColor tertiaryLabelColor];
+        timeLabel.tag = 4;
+        [timeLabel setContentHuggingPriority:NSLayoutPriorityRequired
+                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [timeLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [cell addSubview:timeLabel];
+
         if (compact) {
             NSTextField *badge = [NSTextField labelWithString:@"G"];
             badge.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2018,8 +2284,11 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                 [badge.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
                 [badge.widthAnchor constraintEqualToConstant:16],
                 [badge.heightAnchor constraintEqualToConstant:16],
+                [timeLabel.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [timeLabel.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+                [timeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:52],
                 [title.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:6],
-                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [title.trailingAnchor constraintEqualToAnchor:timeLabel.leadingAnchor constant:-6],
                 [title.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
             ]];
         } else {
@@ -2044,8 +2313,11 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                 [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
                 [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:3],
                 [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-                [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
                 [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:0],
+                [timeLabel.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [timeLabel.centerYAnchor constraintEqualToAnchor:sub.centerYAnchor],
+                [timeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:52],
+                [sub.trailingAnchor constraintEqualToAnchor:timeLabel.leadingAnchor constant:-6],
             ]];
         }
     }
@@ -2054,7 +2326,14 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     NSTextField *title = [cell viewWithTag:1];
     NSTextField *sub = [cell viewWithTag:2];
     NSTextField *badge = [cell viewWithTag:3];
+    NSTextField *timeLabel = [cell viewWithTag:4];
     NSString *relPath = e.relativePathForList ?: @"—";
+    NSString *hm = e.clockTimeHM ?: @"";
+    if (timeLabel) {
+        timeLabel.stringValue = hm;
+        timeLabel.hidden = (hm.length == 0);
+        timeLabel.textColor = [NSColor tertiaryLabelColor];
+    }
     if (compact) {
         if (badge) {
             badge.stringValue = e.methodLetter ?: @"?";
@@ -2068,9 +2347,10 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
         title.stringValue = relPath;
         title.textColor = [NSColor labelColor];
         title.toolTip = e.urlString.length
-            ? [NSString stringWithFormat:@"%@\n%@ · %@ · %@",
+            ? [NSString stringWithFormat:@"%@\n%@ · %@ · %@%@",
                e.urlString, e.displayStatus,
-               BrowserNetworkResourceTypeDisplayName(e.resourceType), e.displayDuration]
+               BrowserNetworkResourceTypeDisplayName(e.resourceType), e.displayDuration,
+               hm.length ? [NSString stringWithFormat:@" · %@", hm] : @""]
             : relPath;
         if (sub) sub.hidden = YES;
     } else {

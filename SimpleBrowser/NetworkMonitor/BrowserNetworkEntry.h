@@ -84,6 +84,8 @@ FOUNDATION_EXPORT BrowserNetworkResourceType BrowserNetworkResourceTypeFromIniti
 @property (nonatomic, readonly) NSString *displayStatus;
 @property (nonatomic, readonly) NSString *displaySize;
 @property (nonatomic, readonly) NSString *displayDuration;
+/// 列表用墙钟时分秒（如 `15:42:08`），由 `startTime`（CACurrentMediaTime）换算。
+@property (nonatomic, readonly) NSString *clockTimeHM;
 /// 方法方块背景色：按状态码区分（2xx 绿、4xx 橙、5xx 红、无状态灰等）。
 @property (nonatomic, readonly, strong) NSColor *methodBadgeColor;
 @property (nonatomic, readonly, getter=isTextLike) BOOL textLike;

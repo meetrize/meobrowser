@@ -1,4 +1,5 @@
 #import "BrowserNetworkEntry.h"
+#import <QuartzCore/QuartzCore.h>
 
 NSString *BrowserNetworkResourceTypeDisplayName(BrowserNetworkResourceType type) {
     switch (type) {
@@ -263,6 +264,22 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
         return [NSString stringWithFormat:@"%.0f ms", self.durationMs];
     }
     return [NSString stringWithFormat:@"%.2f s", self.durationMs / 1000.0];
+}
+
+- (NSString *)clockTimeHM {
+    if (self.startTime <= 0) {
+        return @"";
+    }
+    NSTimeInterval age = CACurrentMediaTime() - self.startTime;
+    NSDate *when = [NSDate dateWithTimeIntervalSinceNow:-age];
+    static NSDateFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [[NSDateFormatter alloc] init];
+        fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        fmt.dateFormat = @"HH:mm:ss";
+    });
+    return [fmt stringFromDate:when] ?: @"";
 }
 
 - (BOOL)isTextLike {
