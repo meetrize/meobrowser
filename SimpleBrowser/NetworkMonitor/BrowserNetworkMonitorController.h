@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable WKWebView *)networkMonitorCurrentWebView:(BrowserNetworkMonitorController *)controller;
 - (nullable BrowserTab *)networkMonitorCurrentTab:(BrowserNetworkMonitorController *)controller;
 - (void)networkMonitorDidRequestOpenWebInspector:(BrowserNetworkMonitorController *)controller;
+- (void)networkMonitorDidRequestToggleDOMInspector:(BrowserNetworkMonitorController *)controller;
+- (BOOL)networkMonitorDOMInspectorIsActive:(BrowserNetworkMonitorController *)controller;
 @optional
 - (void)networkMonitorVisibilityDidChange:(BrowserNetworkMonitorController *)controller;
 @end

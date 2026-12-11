@@ -4,6 +4,7 @@
 #import "BrowserNetworkPreferences.h"
 #import "BrowserNetworkCaptureService.h"
 #import "BrowserNetworkBodyLoader.h"
+#import "BrowserDOMInspectorController.h"
 #import "BrowserTab.h"
 #import "SBTextField.h"
 #import "SBTextView.h"
@@ -13,6 +14,10 @@
 static const CGFloat kSidebarMinWidth = 320.0;
 static const CGFloat kSidebarMaxWidth = 560.0;
 static const CGFloat kResizeHandleWidth = 8.0;
+/// 预览区默认只排这么多字符；超过则需用户点「显示全部」。
+static const NSUInteger kSoftPreviewChars = 48 * 1024;
+/// 超过此长度不做 JSON pretty / sizeToFit。
+static const NSUInteger kHeavyTextChars = 12 * 1024;
 
 @interface BrowserNetworkResizeHandle : NSView
 @property (nonatomic, copy, nullable) void (^onDragBegan)(void);
@@ -71,15 +76,19 @@ static const CGFloat kResizeHandleWidth = 8.0;
 @property (nonatomic, strong) NSView *contentColumn;
 @property (nonatomic, strong) BrowserNetworkResizeHandle *resizeHandle;
 @property (nonatomic, strong) NSView *edgeSeparator;
-@property (nonatomic, strong) NSView *topBar; // 类型 Chip + 右侧工具按钮（无内嵌标题）
+@property (nonatomic, strong) NSView *topBar; // DOM 探针 + 类型 Chip + 右侧工具按钮（无内嵌标题）
+@property (nonatomic, strong) NSButton *domProbeButton;
 @property (nonatomic, strong) NSButton *popButton;
+@property (nonatomic, strong, nullable) id domInspectorObserver;
 @property (nonatomic, strong) NSButton *pauseButton;
 @property (nonatomic, strong) NSButton *clearButton;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSSegmentedControl *typeChips;
 @property (nonatomic, strong) NSView *listColumn; // 过滤行 + 列表（仅占左侧）
 @property (nonatomic, strong) NSStackView *listFilterRow;
+@property (nonatomic, strong) NSSegmentedControl *listModeChips; // 精简 | 详细
 @property (nonatomic, strong) SBTextField *filterField;
+@property (nonatomic, assign) BOOL suppressSplitPersist;
 @property (nonatomic, strong) NSButton *failFilterButton;
 @property (nonatomic, strong) NSButton *thirdPartyButton;
 @property (nonatomic, strong) NSButton *slowButton;
@@ -109,9 +118,11 @@ static const CGFloat kResizeHandleWidth = 8.0;
 @property (nonatomic, strong) NSButton *formatButton;
 @property (nonatomic, strong) NSButton *htmlModeButton; // HTML：纯文本 ⇄ 网页渲染
 @property (nonatomic, strong) NSButton *refetchButton;
+@property (nonatomic, strong) NSButton *expandBodyButton; // 大正文默认截断预览，手动展开
 @property (nonatomic, strong) NSButton *urlCopyButton;
 @property (nonatomic, strong) NSButton *bodyCopyButton;
 @property (nonatomic, strong) NSButton *inspectorButton;
+@property (nonatomic, copy, nullable) NSString *detailTextFingerprint; // 避免列表刷新反复灌入大字符串
 @property (nonatomic, strong) NSTextField *statusBar;
 @property (nonatomic, strong) NSTextField *emptyLabel;
 @property (nonatomic, strong, nullable) NSPanel *panel;
@@ -166,11 +177,20 @@ static const CGFloat kResizeHandleWidth = 8.0;
             BrowserNetworkMonitorController *strongSelf = weakSelf;
             if (!strongSelf) return;
             [strongSelf applyPanelKeepFront];
+            BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
             strongSelf.preserveHistoryButton.state =
-                [BrowserNetworkPreferences sharedPreferences].preserveHistoryOnNavigation
-                ? NSControlStateValueOn : NSControlStateValueOff;
+                prefs.preserveHistoryOnNavigation ? NSControlStateValueOn : NSControlStateValueOff;
+            strongSelf.listModeChips.selectedSegment = prefs.listCompactMode ? 0 : 1;
+            [strongSelf applyListDensityFromPreferences];
             [strongSelf refreshDetail];
             [strongSelf updateStatusBar];
+        }];
+        _domInspectorObserver = [[NSNotificationCenter defaultCenter]
+            addObserverForName:BrowserDOMInspectorStateDidChangeNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(__unused NSNotification *note) {
+            [weakSelf syncDOMProbeButtonState];
         }];
     }
     return self;
@@ -179,6 +199,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
 - (void)dealloc {
     if (self.sessionObserver) [[NSNotificationCenter defaultCenter] removeObserver:self.sessionObserver];
     if (self.prefsObserver) [[NSNotificationCenter defaultCenter] removeObserver:self.prefsObserver];
+    if (self.domInspectorObserver) [[NSNotificationCenter defaultCenter] removeObserver:self.domInspectorObserver];
     [self.capture stop];
     [self.panel close];
 }
@@ -264,6 +285,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.topBar = [[NSView alloc] initWithFrame:NSZeroRect];
     self.topBar.translatesAutoresizingMaskIntoConstraints = NO;
 
+    self.domProbeButton = [self makeIconButton:@"viewfinder" tooltip:@"开启 DOM 探针" action:@selector(domProbeClicked:)];
     self.popButton = [self makeIconButton:@"arrow.up.forward.app" tooltip:@"弹出独立窗口" action:@selector(popOutClicked:)];
     self.pauseButton = [self makeIconButton:@"pause.fill" tooltip:@"暂停记录" action:@selector(pauseClicked:)];
     self.clearButton = [self makeIconButton:@"trash" tooltip:@"清除" action:@selector(clearClicked:)];
@@ -298,8 +320,10 @@ static const CGFloat kResizeHandleWidth = 8.0;
     [topTools setContentHuggingPriority:NSLayoutPriorityRequired
                          forOrientation:NSLayoutConstraintOrientationHorizontal];
 
+    [self.topBar addSubview:self.domProbeButton];
     [self.topBar addSubview:self.typeChips];
     [self.topBar addSubview:topTools];
+    [self syncDOMProbeButtonState];
 
     self.filterField = [SBTextField standardField];
     self.filterField.translatesAutoresizingMaskIntoConstraints = NO;
@@ -328,8 +352,21 @@ static const CGFloat kResizeHandleWidth = 8.0;
         [cb setContentHuggingPriority:NSLayoutPriorityRequired
                        forOrientation:NSLayoutConstraintOrientationHorizontal];
     }
+    self.listModeChips = [NSSegmentedControl segmentedControlWithLabels:@[ @"精简", @"详细" ]
+                                                           trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                 target:self
+                                                                 action:@selector(listModeChanged:)];
+    self.listModeChips.translatesAutoresizingMaskIntoConstraints = NO;
+    self.listModeChips.segmentStyle = NSSegmentStyleRounded;
+    self.listModeChips.controlSize = NSControlSizeMini;
+    self.listModeChips.selectedSegment =
+        [BrowserNetworkPreferences sharedPreferences].listCompactMode ? 0 : 1;
+    [self.listModeChips setContentHuggingPriority:NSLayoutPriorityRequired
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+
     self.listFilterRow = [NSStackView stackViewWithViews:@[
-        self.filterField, self.failFilterButton, self.thirdPartyButton, self.slowButton, self.preserveHistoryButton
+        self.filterField, self.failFilterButton, self.thirdPartyButton, self.slowButton,
+        self.preserveHistoryButton, self.listModeChips
     ]];
     self.listFilterRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.listFilterRow.alignment = NSLayoutAttributeCenterY;
@@ -340,7 +377,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
 
     self.tableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
     self.tableView.headerView = nil;
-    self.tableView.rowHeight = 38;
+    self.tableView.rowHeight = [BrowserNetworkPreferences sharedPreferences].listCompactMode ? 22.0 : 38.0;
     self.tableView.usesAlternatingRowBackgroundColors = YES;
     self.tableView.delegate = self;
     self.tableView.dataSource = self;
@@ -505,18 +542,23 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.formatButton.controlSize = NSControlSizeSmall;
     self.htmlModeButton = [NSButton buttonWithTitle:@"预览网页" target:self action:@selector(htmlModeToggled:)];
     self.refetchButton = [NSButton buttonWithTitle:@"重新获取" target:self action:@selector(refetchClicked:)];
+    self.expandBodyButton = [NSButton buttonWithTitle:@"显示全部" target:self action:@selector(expandBodyClicked:)];
     self.urlCopyButton = [NSButton buttonWithTitle:@"复制 URL" target:self action:@selector(copyURLClicked:)];
     self.bodyCopyButton = [NSButton buttonWithTitle:@"复制响应" target:self action:@selector(copyBodyClicked:)];
     self.inspectorButton = [NSButton buttonWithTitle:@"系统检查器" target:self action:@selector(inspectorClicked:)];
-    for (NSButton *b in @[ self.htmlModeButton, self.refetchButton, self.urlCopyButton, self.bodyCopyButton, self.inspectorButton ]) {
+    for (NSButton *b in @[ self.htmlModeButton, self.refetchButton, self.expandBodyButton,
+                           self.urlCopyButton, self.bodyCopyButton, self.inspectorButton ]) {
         b.bezelStyle = NSBezelStyleRoundRect;
         b.font = [NSFont systemFontOfSize:11];
         b.controlSize = NSControlSizeSmall;
     }
     self.htmlModeButton.hidden = YES;
+    self.expandBodyButton.hidden = YES;
     self.htmlModeButton.toolTip = @"在 HTML 纯文本与沙箱网页渲染之间切换";
+    self.expandBodyButton.toolTip = @"大文档默认只预览前几万字符以免卡顿；点击加载已缓存的全部正文";
     self.detailActionRow = [NSStackView stackViewWithViews:@[
-        self.formatButton, self.htmlModeButton, self.refetchButton, self.urlCopyButton, self.bodyCopyButton, self.inspectorButton
+        self.formatButton, self.htmlModeButton, self.expandBodyButton, self.refetchButton,
+        self.urlCopyButton, self.bodyCopyButton, self.inspectorButton
     ]];
     self.detailActionRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.detailActionRow.alignment = NSLayoutAttributeCenterY;
@@ -560,11 +602,12 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.splitView.dividerStyle = NSSplitViewDividerStyleThin;
     self.splitView.translatesAutoresizingMaskIntoConstraints = NO;
     self.splitView.delegate = self;
-    self.splitView.autosaveName = @"MeoBrowserNetworkMonitorSplit";
+    // 列表分栏宽/高由偏好记忆，不走系统 autosave，避免与默认偏宽冲突。
     [self.splitView addSubview:self.listColumn];
     [self.splitView addSubview:self.detailPane];
-    self.listColumn.frame = NSMakeRect(0, 0, 360, 240);
-    self.detailPane.frame = NSMakeRect(0, 0, 360, 220);
+    CGFloat listH = [BrowserNetworkPreferences sharedPreferences].listPaneHeight;
+    self.listColumn.frame = NSMakeRect(0, 0, 320, listH);
+    self.detailPane.frame = NSMakeRect(0, 0, 320, 220);
     [self.splitView setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:0];
     [self.splitView setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:1];
     [self.splitView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
@@ -604,7 +647,9 @@ static const CGFloat kResizeHandleWidth = 8.0;
         [self.topBar.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor],
         [self.topBar.heightAnchor constraintEqualToConstant:30],
 
-        [self.typeChips.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:6],
+        [self.domProbeButton.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:4],
+        [self.domProbeButton.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
+        [self.typeChips.leadingAnchor constraintEqualToAnchor:self.domProbeButton.trailingAnchor constant:4],
         [self.typeChips.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
         [topTools.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-4],
         [topTools.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
@@ -701,19 +746,57 @@ static const CGFloat kResizeHandleWidth = 8.0;
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex {
     (void)proposedMinimumPosition;
     (void)dividerIndex;
-    return splitView.isVertical ? 220.0 : 120.0;
+    return splitView.isVertical ? 140.0 : 100.0;
 }
 
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex {
     (void)dividerIndex;
     CGFloat total = splitView.isVertical ? NSWidth(splitView.bounds) : NSHeight(splitView.bounds);
-    return MAX(splitView.isVertical ? 220.0 : 120.0, total - (splitView.isVertical ? 240.0 : 140.0));
+    return MAX(splitView.isVertical ? 140.0 : 100.0, total - (splitView.isVertical ? 240.0 : 140.0));
 }
 
 - (BOOL)splitView:(NSSplitView *)splitView canCollapseSubview:(NSView *)subview {
     (void)splitView;
     (void)subview;
     return NO;
+}
+
+- (void)splitViewDidResizeSubviews:(NSNotification *)notification {
+    (void)notification;
+    if (self.suppressSplitPersist || !self.splitView) return;
+    if (self.splitView.isVertical) {
+        CGFloat w = NSWidth(self.listColumn.frame);
+        if (w >= 140) {
+            [BrowserNetworkPreferences sharedPreferences].listPaneWidth = w;
+        }
+    } else {
+        CGFloat h = NSHeight(self.listColumn.frame);
+        if (h >= 100) {
+            [BrowserNetworkPreferences sharedPreferences].listPaneHeight = h;
+        }
+    }
+}
+
+- (void)applySavedListPaneSize {
+    if (!self.splitView || self.splitView.subviews.count < 2) return;
+    self.suppressSplitPersist = YES;
+    BrowserNetworkPreferences *p = [BrowserNetworkPreferences sharedPreferences];
+    if (self.splitView.isVertical) {
+        CGFloat total = NSWidth(self.splitView.bounds);
+        CGFloat w = p.listPaneWidth;
+        if (total > 0) {
+            w = MIN(w, MAX(140.0, total - 240.0));
+        }
+        [self.splitView setPosition:w ofDividerAtIndex:0];
+    } else {
+        CGFloat total = NSHeight(self.splitView.bounds);
+        CGFloat h = p.listPaneHeight;
+        if (total > 0) {
+            h = MIN(h, MAX(100.0, total - 140.0));
+        }
+        [self.splitView setPosition:h ofDividerAtIndex:0];
+    }
+    self.suppressSplitPersist = NO;
 }
 
 #pragma mark - Visibility / popout
@@ -750,6 +833,10 @@ static const CGFloat kResizeHandleWidth = 8.0;
     }
     self.splitView.vertical = NO;
     [self.splitView adjustSubviews];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf applySavedListPaneSize];
+    });
     self.popButton.toolTip = @"弹出独立窗口";
     if (@available(macOS 11.0, *)) {
         self.popButton.image = [NSImage imageWithSystemSymbolName:@"arrow.up.forward.app" accessibilityDescription:@"弹出"];
@@ -823,6 +910,11 @@ static const CGFloat kResizeHandleWidth = 8.0;
         self.view.hidden = NO;
         [self ensureCaptureStarted];
         [self reloadListPreservingSelection];
+        [self syncDOMProbeButtonState];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf applySavedListPaneSize];
+        });
     } else {
         [self stopCaptureIfNeeded];
     }
@@ -899,6 +991,10 @@ static const CGFloat kResizeHandleWidth = 8.0;
 
     self.panel = panel;
     self.poppedOut = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf applySavedListPaneSize];
+    });
     // Hide sidebar slot but keep capture
     self.visible = NO;
     self.widthConstraint.constant = 0;
@@ -1118,6 +1214,45 @@ static const CGFloat kResizeHandleWidth = 8.0;
     [self reloadListPreservingSelection];
 }
 
+- (void)applyListDensityFromPreferences {
+    BOOL compact = [BrowserNetworkPreferences sharedPreferences].listCompactMode;
+    self.tableView.rowHeight = compact ? 22.0 : 38.0;
+    [self.tableView reloadData];
+    [self.tableView noteHeightOfRowsWithIndexesChanged:
+        [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)MAX(0, self.tableView.numberOfRows))]];
+}
+
+- (void)listModeChanged:(id)sender {
+    (void)sender;
+    BOOL compact = (self.listModeChips.selectedSegment == 0);
+    [BrowserNetworkPreferences sharedPreferences].listCompactMode = compact;
+    [self applyListDensityFromPreferences];
+}
+
+- (void)domProbeClicked:(id)sender {
+    (void)sender;
+    if ([self.delegate respondsToSelector:@selector(networkMonitorDidRequestToggleDOMInspector:)]) {
+        [self.delegate networkMonitorDidRequestToggleDOMInspector:self];
+    }
+    [self syncDOMProbeButtonState];
+}
+
+- (void)syncDOMProbeButtonState {
+    BOOL on = NO;
+    if ([self.delegate respondsToSelector:@selector(networkMonitorDOMInspectorIsActive:)]) {
+        on = [self.delegate networkMonitorDOMInspectorIsActive:self];
+    }
+    self.domProbeButton.toolTip = on ? @"关闭 DOM 探针" : @"开启 DOM 探针";
+    if (@available(macOS 11.0, *)) {
+        NSString *symbol = on ? @"viewfinder.circle.fill" : @"viewfinder";
+        self.domProbeButton.image = [NSImage imageWithSystemSymbolName:symbol
+                                              accessibilityDescription:self.domProbeButton.toolTip];
+    }
+    if (@available(macOS 10.14, *)) {
+        self.domProbeButton.contentTintColor = on ? [NSColor controlAccentColor] : [NSColor secondaryLabelColor];
+    }
+}
+
 - (void)filterChanged:(id)sender {
     (void)sender;
     if (!self.activeSession) return;
@@ -1239,11 +1374,33 @@ static const CGFloat kResizeHandleWidth = 8.0;
     (void)sender;
     BrowserNetworkEntry *e = self.activeSession.selectedEntry;
     if (!e) return;
+    self.detailTextFingerprint = nil;
+    self.htmlPreviewEntryID = nil;
     __weak typeof(self) weakSelf = self;
     [self.bodyLoader loadBodyForEntry:e inWebView:self.activeWebView bypassCache:YES completion:^(BrowserNetworkEntry *entry) {
         (void)entry;
         [weakSelf refreshDetail];
     }];
+}
+
+- (void)expandBodyClicked:(id)sender {
+    (void)sender;
+    BrowserNetworkEntry *e = self.activeSession.selectedEntry;
+    if (!e) return;
+    e.bodyPreviewExpanded = !e.bodyPreviewExpanded;
+    self.detailTextFingerprint = nil;
+    self.htmlPreviewEntryID = nil;
+    if (e.bodyPreviewExpanded && e.bodyText.length > kSoftPreviewChars) {
+        // 先让出主线程一帧，避免点击当下同步灌入超大字符串造成假死。
+        self.responseView.string = @"正在展开全文…";
+        self.expandBodyButton.title = @"收起预览";
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf refreshDetail];
+        });
+        return;
+    }
+    [self refreshDetail];
 }
 
 - (void)copyURLClicked:(id)sender {
@@ -1335,52 +1492,70 @@ static const CGFloat kResizeHandleWidth = 8.0;
 
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     (void)tableColumn;
-    NSString *cid = @"netRow";
+    BOOL compact = [BrowserNetworkPreferences sharedPreferences].listCompactMode;
+    NSString *cid = compact ? @"netRowCompact" : @"netRowDetail";
     NSTableCellView *cell = [tableView makeViewWithIdentifier:cid owner:self];
     if (!cell) {
         cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
         cell.identifier = cid;
         NSTextField *title = [NSTextField labelWithString:@""];
         title.translatesAutoresizingMaskIntoConstraints = NO;
-        title.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
         title.lineBreakMode = NSLineBreakByTruncatingMiddle;
         title.tag = 1;
-        NSTextField *sub = [NSTextField labelWithString:@""];
-        sub.translatesAutoresizingMaskIntoConstraints = NO;
-        sub.font = [NSFont systemFontOfSize:10];
-        sub.textColor = [NSColor secondaryLabelColor];
-        sub.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        sub.tag = 2;
         [cell addSubview:title];
-        [cell addSubview:sub];
         cell.textField = title;
-        [NSLayoutConstraint activateConstraints:@[
-            [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
-            [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
-            [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:3],
-            [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-            [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
-            [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:0],
-        ]];
+        if (compact) {
+            title.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+            [NSLayoutConstraint activateConstraints:@[
+                [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
+                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [title.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            ]];
+        } else {
+            NSTextField *sub = [NSTextField labelWithString:@""];
+            sub.translatesAutoresizingMaskIntoConstraints = NO;
+            sub.font = [NSFont systemFontOfSize:10];
+            sub.textColor = [NSColor secondaryLabelColor];
+            sub.lineBreakMode = NSLineBreakByTruncatingMiddle;
+            sub.tag = 2;
+            [cell addSubview:sub];
+            title.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+            [NSLayoutConstraint activateConstraints:@[
+                [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
+                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:3],
+                [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+                [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+                [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:0],
+            ]];
+        }
     }
     if (row < 0 || row >= (NSInteger)self.displayedEntries.count) return cell;
     BrowserNetworkEntry *e = self.displayedEntries[row];
     NSTextField *title = [cell viewWithTag:1];
     NSTextField *sub = [cell viewWithTag:2];
     NSString *method = e.method.length ? e.method : @"GET";
-    title.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    title.stringValue = [NSString stringWithFormat:@"%@  %@   %@", method, e.shortName, e.displayStatus];
     if (e.failed || e.statusCode >= 400) {
         title.textColor = [NSColor systemRedColor];
     } else {
         title.textColor = [NSColor labelColor];
     }
-    sub.font = [NSFont systemFontOfSize:10];
-    sub.stringValue = [NSString stringWithFormat:@"%@ · %@ · %@ · %@",
-                       e.host.length ? e.host : @"—",
-                       BrowserNetworkResourceTypeDisplayName(e.resourceType),
-                       e.displaySize,
-                       e.displayDuration];
+    if (compact) {
+        // 单行：文件名为主，附带状态 / 类型 / 耗时。
+        title.stringValue = [NSString stringWithFormat:@"%@  %@  %@ · %@ · %@",
+                             method, e.shortName, e.displayStatus,
+                             BrowserNetworkResourceTypeDisplayName(e.resourceType),
+                             e.displayDuration];
+        if (sub) sub.hidden = YES;
+    } else {
+        title.stringValue = [NSString stringWithFormat:@"%@  %@   %@", method, e.shortName, e.displayStatus];
+        if (sub) {
+            sub.hidden = NO;
+            // 第二行：完整路径（含 query）。
+            sub.stringValue = e.pathForList ?: (e.urlString ?: @"—");
+            sub.toolTip = e.urlString;
+        }
+    }
     return cell;
 }
 
@@ -1400,9 +1575,11 @@ static const CGFloat kResizeHandleWidth = 8.0;
         return;
     }
     self.activeSession.selectedEntry = e;
-    // 换资源时 HTML 预览回到默认纯文本。
+    // 换资源时 HTML 预览回到默认纯文本；大正文重新走软截断预览。
     self.htmlRenderMode = NO;
     self.htmlPreviewEntryID = nil;
+    self.detailTextFingerprint = nil;
+    e.bodyPreviewExpanded = NO;
     [self refreshDetail];
     if ([self entryNeedsBodyLoad:e]) {
         __weak typeof(self) weakSelf = self;
@@ -1439,6 +1616,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.detailActionRow.hidden = !showBar;
     if (!showBar) {
         self.htmlModeButton.hidden = YES;
+        self.expandBodyButton.hidden = YES;
         return;
     }
     BOOL isPreview = (seg == 2);
@@ -1446,6 +1624,10 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.formatButton.hidden = !isPreview;
     self.htmlModeButton.hidden = !(isPreview && e.isHTMLLike && e.bodyText.length > 0);
     self.refetchButton.hidden = !isPreview;
+    self.expandBodyButton.hidden = !(isPreview && [self entryNeedsExpandControl:e]);
+    if (!self.expandBodyButton.hidden) {
+        self.expandBodyButton.title = e.bodyPreviewExpanded ? @"收起预览" : @"显示全部";
+    }
     self.bodyCopyButton.hidden = !isPreview;
     self.urlCopyButton.hidden = !isSummary;
     self.inspectorButton.hidden = !isSummary;
@@ -1495,10 +1677,49 @@ static const CGFloat kResizeHandleWidth = 8.0;
            @"正文只在请求发生时记录，不会在点选资源时重新请求。";
 }
 
-- (void)fillResponseTextForEntry:(BrowserNetworkEntry *)e emptyPlaceholder:(NSString *)placeholder {
+- (BOOL)entryNeedsExpandControl:(BrowserNetworkEntry *)e {
+    if (!e) return NO;
+    NSUInteger stored = e.bodyText.length;
+    NSUInteger original = MAX(e.bodyOriginalCharCount, stored);
+    if (e.bodyPreviewExpanded) {
+        return stored > kSoftPreviewChars || original > stored || e.bodyState == BrowserNetworkBodyStateTruncated;
+    }
+    return stored > kSoftPreviewChars || original > stored || e.bodyState == BrowserNetworkBodyStateTruncated;
+}
+
+- (NSString *)rawPreviewBodyForEntry:(BrowserNetworkEntry *)e {
     NSString *body = e.bodyText ?: @"";
-    if (e.isJSONLike || [e.mimeType.lowercaseString containsString:@"json"]
-        || [e.urlString.lowercaseString.pathExtension isEqualToString:@"json"]) {
+    if (body.length == 0) return body;
+    if (!e.bodyPreviewExpanded && body.length > kSoftPreviewChars) {
+        return [body substringToIndex:kSoftPreviewChars];
+    }
+    return body;
+}
+
+- (NSString *)previewTextForEntry:(BrowserNetworkEntry *)e {
+    NSString *body = e.bodyText ?: @"";
+    if (body.length == 0) return body;
+    NSUInteger original = MAX(e.bodyOriginalCharCount, body.length);
+    if (!e.bodyPreviewExpanded && body.length > kSoftPreviewChars) {
+        NSString *head = [body substringToIndex:kSoftPreviewChars];
+        return [head stringByAppendingFormat:
+                @"\n\n————\n已截断预览：显示前 %lu / 共 %lu 字符（避免大文档卡顿）。\n点击工具栏「显示全部」查看已缓存正文。",
+                (unsigned long)kSoftPreviewChars, (unsigned long)original];
+    }
+    if (e.bodyState == BrowserNetworkBodyStateTruncated || original > body.length) {
+        return [body stringByAppendingFormat:
+                @"\n\n————\n正文在采集时已截断至 %lu 字符（原文约 %lu）。可用「重新获取」再试。",
+                (unsigned long)body.length, (unsigned long)original];
+    }
+    return body;
+}
+
+- (void)fillResponseTextForEntry:(BrowserNetworkEntry *)e emptyPlaceholder:(NSString *)placeholder {
+    NSString *body = [self previewTextForEntry:e];
+    BOOL allowPretty = (body.length > 0 && body.length <= kHeavyTextChars
+                        && (e.isJSONLike || [e.mimeType.lowercaseString containsString:@"json"]
+                            || [e.urlString.lowercaseString.pathExtension isEqualToString:@"json"]));
+    if (allowPretty) {
         body = [self prettyJSONIfNeeded:body];
     }
     if (!body.length) {
@@ -1509,16 +1730,42 @@ static const CGFloat kResizeHandleWidth = 8.0;
             body = placeholder;
         }
     }
+
+    NSString *fp = [NSString stringWithFormat:@"%@|%lu|%d|%lu",
+                    e.entryID ?: @"",
+                    (unsigned long)e.bodyText.length,
+                    e.bodyPreviewExpanded ? 1 : 0,
+                    (unsigned long)body.length];
+    if ([fp isEqualToString:self.detailTextFingerprint]
+        && self.responseView.string.length > 0
+        && self.findQuery.length == 0) {
+        return; // 列表刷新时不要反复灌入大字符串
+    }
+    self.detailTextFingerprint = fp;
+
+    // 先清查找态，避免对旧 attributedString 做重活。
+    [self.findRanges removeAllObjects];
+    self.findCountLabel.stringValue = @"";
     self.responseView.string = body;
-    // 强制文档视图按当前 scroll 宽度排版，避免宽高为 0 时看不见字。
+
     NSClipView *clip = self.responseScroll.contentView;
     CGFloat width = MAX(clip.bounds.size.width, self.responseColumn.bounds.size.width);
     if (width < 40) width = MAX(self.detailPane.bounds.size.width - 24, 200);
-    [self.responseView setFrameSize:NSMakeSize(width, MAX(self.responseView.frame.size.height, 1))];
     [self.responseView.textContainer setContainerSize:NSMakeSize(width, CGFLOAT_MAX)];
     [self.responseView.textContainer setWidthTracksTextView:YES];
-    [self.responseView sizeToFit];
-    [self applyFindHighlights];
+    // 大文本禁止 sizeToFit：会对整篇做同步排版，quotes 这类页面会明显卡死。
+    if (body.length <= kHeavyTextChars) {
+        [self.responseView setFrameSize:NSMakeSize(width, MAX(self.responseView.frame.size.height, 1))];
+        [self.responseView sizeToFit];
+    } else {
+        CGFloat approxLine = 14.0;
+        CGFloat approxH = MAX(clip.bounds.size.height, (CGFloat)body.length / 80.0 * approxLine);
+        approxH = MIN(approxH, 200000.0); // 硬顶，防止极端高度
+        [self.responseView setFrameSize:NSMakeSize(width, approxH)];
+    }
+    if (self.findQuery.length > 0) {
+        [self applyFindHighlights];
+    }
 }
 
 - (NSString *)maskedHeadersString:(NSDictionary<NSString *, NSString *> *)headers {
@@ -1575,7 +1822,15 @@ static const CGFloat kResizeHandleWidth = 8.0;
     if (badge.length) [sum appendFormat:@"\n正文来源：%@", badge];
     if (e.bodyState == BrowserNetworkBodyStateLoading) [sum appendString:@"\n正在加载正文…"];
     if (e.bodyState == BrowserNetworkBodyStateFailed) [sum appendFormat:@"\n正文失败：%@", e.bodyError ?: @""];
-    if (e.bodyText.length) [sum appendFormat:@"\n正文长度：%lu 字符", (unsigned long)e.bodyText.length];
+    if (e.bodyText.length || e.bodyOriginalCharCount > 0) {
+        NSUInteger original = MAX(e.bodyOriginalCharCount, e.bodyText.length);
+        if (original > e.bodyText.length || e.bodyState == BrowserNetworkBodyStateTruncated) {
+            [sum appendFormat:@"\n正文：已存 %lu / 约 %lu 字符（已截断）",
+             (unsigned long)e.bodyText.length, (unsigned long)original];
+        } else {
+            [sum appendFormat:@"\n正文长度：%lu 字符", (unsigned long)e.bodyText.length];
+        }
+    }
     [sum appendFormat:@"\n\n时序\n总耗时：%@", e.displayDuration];
     if (e.startTime > 0) {
         [sum appendFormat:@"\n开始：%.3f s（相对会话）", e.startTime];
@@ -1646,9 +1901,13 @@ static const CGFloat kResizeHandleWidth = 8.0;
         self.imagePreview.hidden = YES;
         self.imagePreview.image = nil;
         self.htmlPreview.hidden = NO;
-        if (![self.htmlPreviewEntryID isEqualToString:e.entryID]) {
-            [self.htmlPreview loadHTMLString:e.bodyText baseURL:[NSURL URLWithString:@"about:blank"]];
-            self.htmlPreviewEntryID = e.entryID;
+        NSString *html = [self rawPreviewBodyForEntry:e];
+        NSString *htmlFP = [NSString stringWithFormat:@"%@|%lu|%d",
+                            e.entryID ?: @"", (unsigned long)html.length, e.bodyPreviewExpanded ? 1 : 0];
+        if (![htmlFP isEqualToString:self.htmlPreviewEntryID]) {
+            // 大 HTML 也只喂软截断前缀进 WKWebView，展开后再加载已缓存全文。
+            [self.htmlPreview loadHTMLString:html baseURL:[NSURL URLWithString:@"about:blank"]];
+            self.htmlPreviewEntryID = htmlFP;
         }
     } else {
         [self showDetailBodyMode:@"text"];
@@ -1696,21 +1955,28 @@ static const CGFloat kResizeHandleWidth = 8.0;
     [self.findRanges removeAllObjects];
     NSString *text = self.responseView.string ?: @"";
     NSString *q = self.findQuery;
+    if (q.length == 0 || text.length == 0) {
+        self.findCountLabel.stringValue = @"";
+        return;
+    }
+    // 超大文本查找只扫前缀，避免主线程扫描整篇卡死。
+    NSUInteger scanLen = MIN(text.length, (NSUInteger)(128 * 1024));
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName: [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
         NSForegroundColorAttributeName: [NSColor labelColor]
     }];
-    if (q.length > 0 && text.length > 0) {
-        NSRange search = NSMakeRange(0, text.length);
-        while (search.location < text.length) {
+    if (q.length > 0 && scanLen > 0) {
+        NSRange search = NSMakeRange(0, scanLen);
+        NSUInteger hitCap = 500;
+        while (search.location < scanLen && self.findRanges.count < hitCap) {
             NSRange r = [text rangeOfString:q options:NSCaseInsensitiveSearch range:search];
-            if (r.location == NSNotFound) break;
+            if (r.location == NSNotFound || r.location >= scanLen) break;
             [self.findRanges addObject:[NSValue valueWithRange:r]];
             [attr addAttributes:@{
                 NSBackgroundColorAttributeName: [[NSColor systemYellowColor] colorWithAlphaComponent:0.35]
             } range:r];
             search.location = NSMaxRange(r);
-            search.length = text.length - search.location;
+            search.length = scanLen - search.location;
         }
     }
     [self.responseView.textStorage setAttributedString:attr];

@@ -1,8 +1,9 @@
 #import "BrowserNetworkBodyLoader.h"
 #import <WebKit/WebKit.h>
 
-static const NSUInteger kMaxAutoBytes = 2 * 1024 * 1024;
-static const NSUInteger kMaxDisplayChars = 512 * 1024;
+// 硬上限：内存中最多保留这么多字符/字节；更大的在 JS/网络层就截断，避免 IPC 与主线程崩卡。
+static const NSUInteger kMaxAutoBytes = 512 * 1024;
+static const NSUInteger kMaxStoreChars = 256 * 1024;
 
 @interface BrowserNetworkBodyLoader ()
 @property (nonatomic, assign) NSUInteger generation;
@@ -53,26 +54,41 @@ static const NSUInteger kMaxDisplayChars = 512 * 1024;
         return;
     }
 
-    if (resolvedData.length > kMaxAutoBytes || resolvedText.length > kMaxDisplayChars) {
-        if (resolvedText.length > kMaxDisplayChars) {
-            entry.bodyText = [resolvedText substringToIndex:kMaxDisplayChars];
-            entry.bodyState = BrowserNetworkBodyStateTruncated;
-        } else {
-            entry.bodyData = [resolvedData subdataWithRange:NSMakeRange(0, MIN(resolvedData.length, (NSUInteger)(512 * 1024)))];
-            entry.bodyState = BrowserNetworkBodyStateTruncated;
-            if (entry.isTextLike || entry.isHTMLLike || entry.resourceType == BrowserNetworkResourceTypeScript) {
-                entry.bodyText = [[NSString alloc] initWithData:entry.bodyData encoding:NSUTF8StringEncoding];
+    NSUInteger originalChars = resolvedText.length;
+    if (originalChars == 0 && resolvedData.length) {
+        originalChars = resolvedData.length; // 二进制大致按字节计
+    }
+    if (entry.bodyOriginalCharCount < originalChars) {
+        entry.bodyOriginalCharCount = originalChars;
+    }
+
+    BOOL truncated = NO;
+    if (resolvedText.length > kMaxStoreChars) {
+        entry.bodyText = [resolvedText substringToIndex:kMaxStoreChars];
+        entry.bodyData = [entry.bodyText dataUsingEncoding:NSUTF8StringEncoding];
+        truncated = YES;
+    } else if (resolvedData.length > kMaxAutoBytes) {
+        entry.bodyData = [resolvedData subdataWithRange:NSMakeRange(0, kMaxAutoBytes)];
+        truncated = YES;
+        if (entry.isTextLike || entry.isHTMLLike || entry.resourceType == BrowserNetworkResourceTypeScript
+            || entry.resourceType == BrowserNetworkResourceTypeStylesheet
+            || entry.resourceType == BrowserNetworkResourceTypeXHR) {
+            NSString *t = [[NSString alloc] initWithData:entry.bodyData encoding:NSUTF8StringEncoding];
+            if (!t) t = [[NSString alloc] initWithData:entry.bodyData encoding:NSISOLatin1StringEncoding];
+            if (t.length > kMaxStoreChars) {
+                entry.bodyText = [t substringToIndex:kMaxStoreChars];
+            } else {
+                entry.bodyText = t;
             }
         }
-        entry.bodySource = source;
-        entry.bodyError = nil;
     } else {
         entry.bodyText = resolvedText;
         entry.bodyData = resolvedData;
-        entry.bodyState = BrowserNetworkBodyStateReady;
-        entry.bodySource = source;
-        entry.bodyError = nil;
     }
+    entry.bodyState = truncated ? BrowserNetworkBodyStateTruncated : BrowserNetworkBodyStateReady;
+    entry.bodySource = source;
+    entry.bodyError = nil;
+    entry.bodyPreviewExpanded = NO;
     // 正文一旦就绪即封存：后续自动加载/合并不得覆盖这一次请求快照。
     [entry sealBody];
     if (completion) completion(entry);
@@ -211,11 +227,38 @@ static const NSUInteger kMaxDisplayChars = 512 * 1024;
                        entry:(BrowserNetworkEntry *)entry
                   completion:(BrowserNetworkBodyLoaderCompletion)completion
                     fallback:(void (^)(void))fallback {
-    [webView evaluateJavaScript:@"document.documentElement ? document.documentElement.outerHTML : ''"
-              completionHandler:^(id result, NSError *jsError) {
+    // 在页面进程内截断再回传，避免数 MB outerHTML 卡死主线程 / IPC。
+    NSString *js = [NSString stringWithFormat:
+     @"(function(){try{"
+      "var h=document.documentElement?document.documentElement.outerHTML:'';"
+      "var total=h.length|0; var max=%lu;"
+      "if(total>max){return {ok:1,text:h.slice(0,max),total:total,truncated:1};}"
+      "return {ok:1,text:h,total:total,truncated:0};"
+      "}catch(e){return {ok:0,error:String(e&&e.message||e)};}})();",
+     (unsigned long)kMaxStoreChars];
+    [webView evaluateJavaScript:js completionHandler:^(id result, NSError *jsError) {
         if (gen != self.generation) return;
-        NSString *html = [result isKindOfClass:[NSString class]] ? (NSString *)result : nil;
+        NSString *html = nil;
+        NSUInteger total = 0;
+        if ([result isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *d = (NSDictionary *)result;
+            if (![d[@"ok"] boolValue]) {
+                if (fallback) fallback();
+                else {
+                    [self finishEntry:entry text:nil data:nil source:BrowserNetworkBodySourceNone
+                                error:([d[@"error"] description] ?: @"未能取得文档正文")
+                           generation:gen completion:completion];
+                }
+                return;
+            }
+            html = [d[@"text"] isKindOfClass:[NSString class]] ? d[@"text"] : [d[@"text"] description];
+            total = [d[@"total"] unsignedIntegerValue];
+        } else if ([result isKindOfClass:[NSString class]]) {
+            html = (NSString *)result;
+            total = html.length;
+        }
         if (html.length) {
+            if (total > entry.bodyOriginalCharCount) entry.bodyOriginalCharCount = total;
             [self finishEntry:entry text:html data:[html dataUsingEncoding:NSUTF8StringEncoding]
                        source:BrowserNetworkBodySourceDOMSnapshot error:nil generation:gen completion:completion];
             return;
@@ -337,6 +380,7 @@ static const NSUInteger kMaxDisplayChars = 512 * 1024;
     }
     NSString *text = [d[@"text"] isKindOfClass:[NSString class]] ? d[@"text"] : [d[@"text"] description];
     if (!text) text = @"";
+    // total 仅作提示；真正写入 entry 在外层 finishEntry 前由调用方合并。
     completion(text, [text dataUsingEncoding:NSUTF8StringEncoding], nil);
 }
 
@@ -355,15 +399,20 @@ static const NSUInteger kMaxDisplayChars = 512 * 1024;
     NSString *readBody = asBinary
         ? @"const buf = await r.arrayBuffer();"
            "const bytes = new Uint8Array(buf);"
-           "const chunk = bytes.length > 2097152 ? bytes.subarray(0, 2097152) : bytes;"
+           "const chunk = bytes.length > 524288 ? bytes.subarray(0, 524288) : bytes;"
            "let bin = '';"
            "const step = 0x8000;"
            "for (let i = 0; i < chunk.length; i += step) {"
            "  bin += String.fromCharCode.apply(null, chunk.subarray(i, Math.min(i + step, chunk.length)));"
            "}"
            "return { ok: true, b64: btoa(bin), len: bytes.length, mime: r.headers.get('content-type') || '', status: r.status };"
-        : @"const t = await r.text();"
-           "return { ok: true, text: t, mime: r.headers.get('content-type') || '', status: r.status };";
+        : [NSString stringWithFormat:
+           @"const t = await r.text();"
+            "const max = %lu;"
+            "const total = t.length;"
+            "return { ok: true, text: total > max ? t.slice(0, max) : t, total: total, truncated: total > max,"
+            " mime: r.headers.get('content-type') || '', status: r.status };",
+           (unsigned long)kMaxStoreChars];
 
     NSString *js = [NSString stringWithFormat:
      @"async function meoNetFetchOnce(cacheMode) {"
@@ -505,8 +554,9 @@ static const NSUInteger kMaxDisplayChars = 512 * 1024;
                     completion(nil, data, nil);
                     return;
                 }
-                if (text.length > kMaxDisplayChars) {
-                    text = [text substringToIndex:kMaxDisplayChars];
+                // 保留原文长度信息由 finishEntry 记录；这里先截断避免超大 NSString 回主线程。
+                if (text.length > kMaxStoreChars) {
+                    text = [text substringToIndex:kMaxStoreChars];
                 }
                 completion(text, [text dataUsingEncoding:NSUTF8StringEncoding], nil);
             });

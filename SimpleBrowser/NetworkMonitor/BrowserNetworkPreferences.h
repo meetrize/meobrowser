@@ -17,6 +17,12 @@ FOUNDATION_EXPORT NSNotificationName const BrowserNetworkPreferencesDidChangeNot
 @property (nonatomic, assign) NSTimeInterval slowRequestThresholdMs; // default 200
 @property (nonatomic, assign) CGFloat sidebarWidth; // default 380
 @property (nonatomic, copy) NSString *windowFrameString; // NSStringFromRect
+/// 资源列表精简模式（单行）。默认 YES。
+@property (nonatomic, assign) BOOL listCompactMode;
+/// 弹出窗口中左侧资源列表宽度。默认 200；拖分栏后记住。
+@property (nonatomic, assign) CGFloat listPaneWidth;
+/// 侧栏上下分割时列表区高度。默认 160；拖分栏后记住。
+@property (nonatomic, assign) CGFloat listPaneHeight;
 
 @end
 

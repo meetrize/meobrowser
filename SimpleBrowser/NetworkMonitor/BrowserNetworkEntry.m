@@ -70,6 +70,8 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
         _encodedBodySize = -1;
         _bodyState = BrowserNetworkBodyStateNone;
         _bodySource = BrowserNetworkBodySourceNone;
+        _bodyOriginalCharCount = 0;
+        _bodyPreviewExpanded = NO;
         _snapshotLocked = NO;
         _bodySealed = NO;
     }
@@ -91,6 +93,8 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
 
 - (void)unsealBodyForExplicitRefetch {
     self.bodySealed = NO;
+    self.bodyPreviewExpanded = NO;
+    self.bodyOriginalCharCount = 0;
     // 元数据仍锁定；仅允许替换正文。
 }
 
@@ -107,6 +111,20 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
     }
     if (url.query.length > 0) {
         path = [path stringByAppendingString:@"?…"];
+    }
+    return path;
+}
+
+- (NSString *)pathForList {
+    NSURL *url = self.urlString.length ? [NSURL URLWithString:self.urlString] : nil;
+    if (!url) return self.urlString.length ? self.urlString : @"—";
+    NSString *path = url.path.length ? url.path : @"/";
+    if (url.query.length > 0) {
+        path = [path stringByAppendingFormat:@"?%@", url.query];
+    }
+    // 无 host 时仍尽量给出可辨路径
+    if ([path isEqualToString:@"/"] && url.host.length) {
+        return [NSString stringWithFormat:@"%@/", url.host];
     }
     return path;
 }

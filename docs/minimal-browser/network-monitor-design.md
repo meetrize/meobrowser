@@ -341,6 +341,8 @@ WKWebView **没有**公开的「完整 Network + 响应体」API。必须分层�
 - 仅**同一次加载实例**可 merge 补全：`resourceLoadKey` 相同，或 Timing 的 `name+startTime` 稳定 id，或当前世代内 URL+method+startTime 近邻（约 2s）的双源补全。
 - 「保留历史」开启时：导航/软路由不清空、不 trim；历史行永不因后续同 URL 请求被覆盖或挤出列表。
 - **请求快照**：条目在完成/正文就绪后 `snapshotLocked` + `bodySealed`。之后自动采集、Timing 回填、点选再取、DOM 快照都不得改写该行；只有用户点「重新获取」可解封正文。真实的再次请求必须生成**新历史行**。
+- **大正文预览**：DOM/网络层先截断再回传（存贮 ≤256KB）；UI 默认只渲染前 ~48KB，避免 `NSTextView`/`loadHTMLString` 卡死主线程；用户可点「显示全部」展开已缓存正文。
+- **列表密度**：精简（单行文件名）/ 详细（第二行完整 path）；默认精简；模式与左侧分栏宽/高写入 `BrowserNetworkPreferences` 并跨启动恢复。
 
 ### 5.5 分类映射
 

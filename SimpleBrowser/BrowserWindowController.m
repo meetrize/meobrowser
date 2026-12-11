@@ -3243,6 +3243,16 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self openWebInspector:nil];
 }
 
+- (void)networkMonitorDidRequestToggleDOMInspector:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    [self toggleDOMInspector:nil];
+}
+
+- (BOOL)networkMonitorDOMInspectorIsActive:(BrowserNetworkMonitorController *)controller {
+    (void)controller;
+    return self.domInspectorController.active;
+}
+
 - (void)networkMonitorVisibilityDidChange:(BrowserNetworkMonitorController *)controller {
     [self.chromeActionsView setOn:controller.isPresented forItemID:BrowserChromeActionNetworkMonitorID];
 }

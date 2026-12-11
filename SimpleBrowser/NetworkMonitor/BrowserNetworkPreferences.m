@@ -10,6 +10,9 @@ static NSString * const kFrontKey = @"MeoBrowserNetworkPanelKeepFront";
 static NSString * const kSlowKey = @"MeoBrowserNetworkSlowRequestThresholdMs";
 static NSString * const kWidthKey = @"MeoBrowserNetworkSidebarWidth";
 static NSString * const kFrameKey = @"MeoBrowserNetworkWindowFrame";
+static NSString * const kListCompactKey = @"MeoBrowserNetworkListCompactMode";
+static NSString * const kListPaneWidthKey = @"MeoBrowserNetworkListPaneWidth";
+static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
 
 @implementation BrowserNetworkPreferences
 
@@ -38,6 +41,12 @@ static NSString * const kFrameKey = @"MeoBrowserNetworkWindowFrame";
         double w = [d doubleForKey:kWidthKey];
         _sidebarWidth = (w >= 280) ? w : 380.0;
         _windowFrameString = [[d stringForKey:kFrameKey] copy] ?: @"";
+        id compact = [d objectForKey:kListCompactKey];
+        _listCompactMode = (compact == nil) ? YES : [d boolForKey:kListCompactKey];
+        double lw = [d doubleForKey:kListPaneWidthKey];
+        _listPaneWidth = (lw >= 140) ? lw : 200.0;
+        double lh = [d doubleForKey:kListPaneHeightKey];
+        _listPaneHeight = (lh >= 100) ? lh : 160.0;
     }
     return self;
 }
@@ -94,6 +103,27 @@ static NSString * const kFrameKey = @"MeoBrowserNetworkWindowFrame";
     if ([_windowFrameString isEqualToString:v]) return;
     _windowFrameString = [v copy];
     [NSUserDefaults.standardUserDefaults setObject:v forKey:kFrameKey];
+}
+
+- (void)setListCompactMode:(BOOL)listCompactMode {
+    if (_listCompactMode == listCompactMode) return;
+    _listCompactMode = listCompactMode;
+    [NSUserDefaults.standardUserDefaults setBool:listCompactMode forKey:kListCompactKey];
+    [self notify];
+}
+
+- (void)setListPaneWidth:(CGFloat)listPaneWidth {
+    CGFloat clamped = MAX(140.0, MIN(520.0, listPaneWidth));
+    if (fabs(_listPaneWidth - clamped) < 0.5) return;
+    _listPaneWidth = clamped;
+    [NSUserDefaults.standardUserDefaults setDouble:clamped forKey:kListPaneWidthKey];
+}
+
+- (void)setListPaneHeight:(CGFloat)listPaneHeight {
+    CGFloat clamped = MAX(100.0, MIN(600.0, listPaneHeight));
+    if (fabs(_listPaneHeight - clamped) < 0.5) return;
+    _listPaneHeight = clamped;
+    [NSUserDefaults.standardUserDefaults setDouble:clamped forKey:kListPaneHeightKey];
 }
 
 @end

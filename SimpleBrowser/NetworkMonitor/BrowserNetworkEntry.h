@@ -58,6 +58,10 @@ FOUNDATION_EXPORT BrowserNetworkResourceType BrowserNetworkResourceTypeFromIniti
 @property (nonatomic, copy, nullable) NSString *bodyText;
 @property (nonatomic, strong, nullable) NSData *bodyData;
 @property (nonatomic, copy, nullable) NSString *bodyError;
+/// 截断前原文/快照字符数（用于「已显示 N / 共 M」与显示全部）。
+@property (nonatomic, assign) NSUInteger bodyOriginalCharCount;
+/// 用户显式展开完整已存正文（默认只预览前缀，避免大 HTML 卡死主线程）。
+@property (nonatomic, assign) BOOL bodyPreviewExpanded;
 
 /// 请求生命周期结束后锁定元数据：禁止后续同 URL 回填/重定向改写本行（新请求应新建条目）。
 @property (nonatomic, assign) BOOL snapshotLocked;
@@ -69,6 +73,8 @@ FOUNDATION_EXPORT BrowserNetworkResourceType BrowserNetworkResourceTypeFromIniti
 - (void)unsealBodyForExplicitRefetch;
 
 @property (nonatomic, readonly) NSString *shortName;
+/// 列表详细模式第二行：完整 path（含 query）。
+@property (nonatomic, readonly) NSString *pathForList;
 @property (nonatomic, readonly) NSString *host;
 @property (nonatomic, readonly) NSString *displayStatus;
 @property (nonatomic, readonly) NSString *displaySize;
