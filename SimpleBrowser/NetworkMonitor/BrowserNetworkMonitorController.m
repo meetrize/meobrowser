@@ -71,13 +71,14 @@ static const CGFloat kResizeHandleWidth = 8.0;
 @property (nonatomic, strong) NSView *contentColumn;
 @property (nonatomic, strong) BrowserNetworkResizeHandle *resizeHandle;
 @property (nonatomic, strong) NSView *edgeSeparator;
-@property (nonatomic, strong) NSView *headerBar;
-@property (nonatomic, strong) NSTextField *titleLabel;
+@property (nonatomic, strong) NSView *topBar; // 类型 Chip + 右侧工具按钮（无内嵌标题）
 @property (nonatomic, strong) NSButton *popButton;
 @property (nonatomic, strong) NSButton *pauseButton;
 @property (nonatomic, strong) NSButton *clearButton;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSSegmentedControl *typeChips;
+@property (nonatomic, strong) NSView *listColumn; // 过滤行 + 列表（仅占左侧）
+@property (nonatomic, strong) NSStackView *listFilterRow;
 @property (nonatomic, strong) SBTextField *filterField;
 @property (nonatomic, strong) NSButton *failFilterButton;
 @property (nonatomic, strong) NSButton *thirdPartyButton;
@@ -88,7 +89,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
 @property (nonatomic, strong) NSScrollView *listScroll;
 @property (nonatomic, strong) NSTableView *tableView;
 @property (nonatomic, strong) NSView *detailPane;
-@property (nonatomic, strong) NSStackView *detailChrome; // 顶栏：Tab / 动作 / 摘要卡
+@property (nonatomic, strong) NSStackView *detailChrome; // 仅详情 Tab；动作条按需显隐
 @property (nonatomic, strong) NSView *detailBodyHost;   // 正文区：独占剩余高度
 @property (nonatomic, strong) NSSegmentedControl *detailTabs;
 @property (nonatomic, strong) NSStackView *detailActionRow;
@@ -260,22 +261,20 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.contentColumn.translatesAutoresizingMaskIntoConstraints = NO;
     [self.chromeRoot addSubview:self.contentColumn];
 
-    self.headerBar = [[NSView alloc] initWithFrame:NSZeroRect];
-    self.headerBar.translatesAutoresizingMaskIntoConstraints = NO;
-    self.headerBar.wantsLayer = YES;
+    self.topBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.topBar.translatesAutoresizingMaskIntoConstraints = NO;
 
-    self.titleLabel = [self makeLabel:@"网络监视器"
-                                 font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
-                                color:[NSColor labelColor]];
     self.popButton = [self makeIconButton:@"arrow.up.forward.app" tooltip:@"弹出独立窗口" action:@selector(popOutClicked:)];
     self.pauseButton = [self makeIconButton:@"pause.fill" tooltip:@"暂停记录" action:@selector(pauseClicked:)];
     self.clearButton = [self makeIconButton:@"trash" tooltip:@"清除" action:@selector(clearClicked:)];
     self.closeButton = [self makeIconButton:@"sidebar.trailing" tooltip:@"关闭侧栏" action:@selector(closeClicked:)];
-    [self.headerBar addSubview:self.titleLabel];
-    [self.headerBar addSubview:self.popButton];
-    [self.headerBar addSubview:self.pauseButton];
-    [self.headerBar addSubview:self.clearButton];
-    [self.headerBar addSubview:self.closeButton];
+    self.moreButton = [NSButton buttonWithTitle:@"⋯" target:self action:@selector(moreClicked:)];
+    self.moreButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.moreButton.bezelStyle = NSBezelStyleInline;
+    self.moreButton.bordered = NO;
+    self.moreButton.toolTip = @"更多选项";
+    [self.moreButton.widthAnchor constraintEqualToConstant:28].active = YES;
+    [self.moreButton.heightAnchor constraintEqualToConstant:28].active = YES;
 
     self.typeChips = [NSSegmentedControl segmentedControlWithLabels:@[ @"全部", @"文档", @"CSS", @"图片", @"字体", @"JS", @"XHR", @"其他" ]
                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -283,17 +282,35 @@ static const CGFloat kResizeHandleWidth = 8.0;
                                                              action:@selector(typeChipChanged:)];
     self.typeChips.translatesAutoresizingMaskIntoConstraints = NO;
     self.typeChips.segmentStyle = NSSegmentStyleRounded;
+    self.typeChips.controlSize = NSControlSizeSmall;
     self.typeChips.selectedSegment = 0;
     // 窄侧栏里不强制撑开：允许压缩
     [self.typeChips setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
 
+    NSStackView *topTools = [NSStackView stackViewWithViews:@[
+        self.popButton, self.pauseButton, self.clearButton, self.moreButton, self.closeButton
+    ]];
+    topTools.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    topTools.spacing = 0;
+    topTools.alignment = NSLayoutAttributeCenterY;
+    topTools.translatesAutoresizingMaskIntoConstraints = NO;
+    [topTools setContentHuggingPriority:NSLayoutPriorityRequired
+                         forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+    [self.topBar addSubview:self.typeChips];
+    [self.topBar addSubview:topTools];
+
     self.filterField = [SBTextField standardField];
     self.filterField.translatesAutoresizingMaskIntoConstraints = NO;
     self.filterField.placeholderString = @"过滤路径、主机…";
     self.filterField.delegate = self;
+    self.filterField.controlSize = NSControlSizeSmall;
+    self.filterField.font = [NSFont systemFontOfSize:11];
     ((NSTextField *)self.filterField).target = self;
     ((NSTextField *)self.filterField).action = @selector(filterChanged:);
+    [self.filterField setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     self.failFilterButton = [NSButton checkboxWithTitle:@"失败" target:self action:@selector(quickFilterChanged:)];
     self.thirdPartyButton = [NSButton checkboxWithTitle:@"第三方" target:self action:@selector(quickFilterChanged:)];
@@ -305,19 +322,25 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.preserveHistoryButton.toolTip = @"关闭：跳转/刷新清空，只看当前页。开启：累积全部请求；相同 URL 每次也各占一行，历史不会被覆盖或挤掉。";
     self.preserveHistoryButton.state = [BrowserNetworkPreferences sharedPreferences].preserveHistoryOnNavigation
         ? NSControlStateValueOn : NSControlStateValueOff;
-    self.moreButton = [NSButton buttonWithTitle:@"⋯" target:self action:@selector(moreClicked:)];
-    self.moreButton.bezelStyle = NSBezelStyleInline;
-    self.moreButton.bordered = NO;
-    NSStackView *filterRow = [NSStackView stackViewWithViews:@[
-        self.failFilterButton, self.thirdPartyButton, self.slowButton, self.preserveHistoryButton, self.moreButton
+    for (NSButton *cb in @[ self.failFilterButton, self.thirdPartyButton, self.slowButton, self.preserveHistoryButton ]) {
+        cb.controlSize = NSControlSizeSmall;
+        cb.font = [NSFont systemFontOfSize:11];
+        [cb setContentHuggingPriority:NSLayoutPriorityRequired
+                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    }
+    self.listFilterRow = [NSStackView stackViewWithViews:@[
+        self.filterField, self.failFilterButton, self.thirdPartyButton, self.slowButton, self.preserveHistoryButton
     ]];
-    filterRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    filterRow.spacing = 8;
-    filterRow.translatesAutoresizingMaskIntoConstraints = NO;
+    self.listFilterRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    self.listFilterRow.alignment = NSLayoutAttributeCenterY;
+    self.listFilterRow.spacing = 6;
+    self.listFilterRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.listFilterRow setHuggingPriority:NSLayoutPriorityRequired
+                             forOrientation:NSLayoutConstraintOrientationVertical];
 
     self.tableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
     self.tableView.headerView = nil;
-    self.tableView.rowHeight = 44;
+    self.tableView.rowHeight = 38;
     self.tableView.usesAlternatingRowBackgroundColors = YES;
     self.tableView.delegate = self;
     self.tableView.dataSource = self;
@@ -332,8 +355,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.listScroll.hasVerticalScroller = YES;
     self.listScroll.borderType = NSNoBorder;
     self.listScroll.autohidesScrollers = YES;
-    self.listScroll.translatesAutoresizingMaskIntoConstraints = YES;
-    self.listScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.listScroll.translatesAutoresizingMaskIntoConstraints = NO;
 
     self.emptyLabel = [self makeLabel:@"打开本面板即开始记录当前标签的网络请求。"
                                  font:[NSFont systemFontOfSize:12]
@@ -342,18 +364,26 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.emptyLabel.maximumNumberOfLines = 3;
     [self.listScroll addSubview:self.emptyLabel];
 
+    // 左侧列：过滤只覆盖资源列表上方，不跨整个窗口。
     // NSSplitView 子视图须保持 translatesAutoresizingMaskIntoConstraints=YES，由 split 设 frame。
+    self.listColumn = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.listColumn.translatesAutoresizingMaskIntoConstraints = YES;
+    self.listColumn.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self.listColumn addSubview:self.listFilterRow];
+    [self.listColumn addSubview:self.listScroll];
+
     self.detailPane = [[NSView alloc] initWithFrame:NSZeroRect];
     self.detailPane.translatesAutoresizingMaskIntoConstraints = YES;
     self.detailPane.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
-    self.detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"摘要", @"标头", @"预览", @"响应", @"时序" ]
+    self.detailTabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"摘要", @"标头", @"预览" ]
                                                         trackingMode:NSSegmentSwitchTrackingSelectOne
                                                               target:self
                                                               action:@selector(detailTabChanged:)];
     self.detailTabs.translatesAutoresizingMaskIntoConstraints = NO;
     self.detailTabs.selectedSegment = 0;
     self.detailTabs.segmentStyle = NSSegmentStyleRounded;
+    self.detailTabs.controlSize = NSControlSizeSmall;
     if (@available(macOS 10.13, *)) {
         self.detailTabs.segmentDistribution = NSSegmentDistributionFillEqually;
     }
@@ -472,6 +502,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.formatButton = [NSButton checkboxWithTitle:@"格式化" target:self action:@selector(formatToggled:)];
     self.formatButton.state = NSControlStateValueOn;
     self.formatButton.font = [NSFont systemFontOfSize:11];
+    self.formatButton.controlSize = NSControlSizeSmall;
     self.htmlModeButton = [NSButton buttonWithTitle:@"预览网页" target:self action:@selector(htmlModeToggled:)];
     self.refetchButton = [NSButton buttonWithTitle:@"重新获取" target:self action:@selector(refetchClicked:)];
     self.urlCopyButton = [NSButton buttonWithTitle:@"复制 URL" target:self action:@selector(copyURLClicked:)];
@@ -489,20 +520,22 @@ static const CGFloat kResizeHandleWidth = 8.0;
     ]];
     self.detailActionRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.detailActionRow.alignment = NSLayoutAttributeCenterY;
-    self.detailActionRow.spacing = 8;
+    self.detailActionRow.spacing = 6;
     self.detailActionRow.translatesAutoresizingMaskIntoConstraints = NO;
+    self.detailActionRow.hidden = YES;
     [self.detailActionRow setContentHuggingPriority:NSLayoutPriorityRequired
                                      forOrientation:NSLayoutConstraintOrientationVertical];
     [self.detailActionRow setHuggingPriority:NSLayoutPriorityRequired
                                forOrientation:NSLayoutConstraintOrientationVertical];
 
-    // 顶栏只用 Stack；正文区单独约束铺满，避免 Tab/按钮被挤到右侧、正文高度为 0。
+    // 详情顶栏：Tab 顶到面板边缘；动作条仅在预览等需要时出现。
     self.detailChrome = [NSStackView stackViewWithViews:@[
-        self.detailTabs, self.detailActionRow, self.summaryCard
+        self.detailTabs, self.detailActionRow
     ]];
     self.detailChrome.orientation = NSUserInterfaceLayoutOrientationVertical;
     self.detailChrome.alignment = NSLayoutAttributeLeading;
-    self.detailChrome.spacing = 8;
+    self.detailChrome.spacing = 4;
+    self.detailChrome.edgeInsets = NSEdgeInsetsMake(2, 6, 0, 6);
     self.detailChrome.translatesAutoresizingMaskIntoConstraints = NO;
     [self.detailChrome setHuggingPriority:NSLayoutPriorityRequired
                             forOrientation:NSLayoutConstraintOrientationVertical];
@@ -513,9 +546,11 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.detailBodyHost.translatesAutoresizingMaskIntoConstraints = NO;
     [self.detailBodyHost setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
     [self.detailBodyHost setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [self.detailBodyHost addSubview:self.summaryCard];
     [self.detailBodyHost addSubview:self.headersScroll];
     [self.detailBodyHost addSubview:self.previewHost];
     [self.detailBodyHost addSubview:self.responseColumn];
+    self.summaryCard.hidden = YES;
 
     [self.detailPane addSubview:self.detailChrome];
     [self.detailPane addSubview:self.detailBodyHost];
@@ -526,9 +561,9 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.splitView.translatesAutoresizingMaskIntoConstraints = NO;
     self.splitView.delegate = self;
     self.splitView.autosaveName = @"MeoBrowserNetworkMonitorSplit";
-    [self.splitView addSubview:self.listScroll];
+    [self.splitView addSubview:self.listColumn];
     [self.splitView addSubview:self.detailPane];
-    self.listScroll.frame = NSMakeRect(0, 0, 360, 240);
+    self.listColumn.frame = NSMakeRect(0, 0, 360, 240);
     self.detailPane.frame = NSMakeRect(0, 0, 360, 220);
     [self.splitView setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:0];
     [self.splitView setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:1];
@@ -539,10 +574,7 @@ static const CGFloat kResizeHandleWidth = 8.0;
     [self.statusBar setContentHuggingPriority:NSLayoutPriorityRequired
                                forOrientation:NSLayoutConstraintOrientationVertical];
 
-    [self.contentColumn addSubview:self.headerBar];
-    [self.contentColumn addSubview:self.typeChips];
-    [self.contentColumn addSubview:self.filterField];
-    [self.contentColumn addSubview:filterRow];
+    [self.contentColumn addSubview:self.topBar];
     [self.contentColumn addSubview:self.splitView];
     [self.contentColumn addSubview:self.statusBar];
 
@@ -567,67 +599,62 @@ static const CGFloat kResizeHandleWidth = 8.0;
         [self.contentColumn.leadingAnchor constraintEqualToAnchor:self.chromeRoot.leadingAnchor],
         [self.contentColumn.trailingAnchor constraintEqualToAnchor:self.chromeRoot.trailingAnchor],
 
-        [self.headerBar.topAnchor constraintEqualToAnchor:self.contentColumn.topAnchor],
-        [self.headerBar.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor],
-        [self.headerBar.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor],
-        [self.headerBar.heightAnchor constraintEqualToConstant:44],
+        [self.topBar.topAnchor constraintEqualToAnchor:self.contentColumn.topAnchor constant:2],
+        [self.topBar.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor],
+        [self.topBar.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor],
+        [self.topBar.heightAnchor constraintEqualToConstant:30],
 
-        [self.titleLabel.leadingAnchor constraintEqualToAnchor:self.headerBar.leadingAnchor constant:14],
-        [self.titleLabel.centerYAnchor constraintEqualToAnchor:self.headerBar.centerYAnchor],
+        [self.typeChips.leadingAnchor constraintEqualToAnchor:self.topBar.leadingAnchor constant:6],
+        [self.typeChips.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
+        [topTools.trailingAnchor constraintEqualToAnchor:self.topBar.trailingAnchor constant:-4],
+        [topTools.centerYAnchor constraintEqualToAnchor:self.topBar.centerYAnchor],
+        [self.typeChips.trailingAnchor constraintLessThanOrEqualToAnchor:topTools.leadingAnchor constant:-8],
 
-        [self.closeButton.trailingAnchor constraintEqualToAnchor:self.headerBar.trailingAnchor constant:-8],
-        [self.closeButton.centerYAnchor constraintEqualToAnchor:self.headerBar.centerYAnchor],
-        [self.clearButton.trailingAnchor constraintEqualToAnchor:self.closeButton.leadingAnchor constant:-2],
-        [self.clearButton.centerYAnchor constraintEqualToAnchor:self.headerBar.centerYAnchor],
-        [self.pauseButton.trailingAnchor constraintEqualToAnchor:self.clearButton.leadingAnchor constant:-2],
-        [self.pauseButton.centerYAnchor constraintEqualToAnchor:self.headerBar.centerYAnchor],
-        [self.popButton.trailingAnchor constraintEqualToAnchor:self.pauseButton.leadingAnchor constant:-2],
-        [self.popButton.centerYAnchor constraintEqualToAnchor:self.headerBar.centerYAnchor],
-        [self.titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.popButton.leadingAnchor constant:-8],
+        [self.listFilterRow.topAnchor constraintEqualToAnchor:self.listColumn.topAnchor constant:4],
+        [self.listFilterRow.leadingAnchor constraintEqualToAnchor:self.listColumn.leadingAnchor constant:6],
+        [self.listFilterRow.trailingAnchor constraintEqualToAnchor:self.listColumn.trailingAnchor constant:-6],
+        [self.listFilterRow.heightAnchor constraintEqualToConstant:26],
+        [self.filterField.heightAnchor constraintEqualToConstant:24],
 
-        [self.typeChips.topAnchor constraintEqualToAnchor:self.headerBar.bottomAnchor constant:8],
-        [self.typeChips.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor constant:10],
-        [self.typeChips.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor constant:-10],
+        [self.listScroll.topAnchor constraintEqualToAnchor:self.listFilterRow.bottomAnchor constant:4],
+        [self.listScroll.leadingAnchor constraintEqualToAnchor:self.listColumn.leadingAnchor],
+        [self.listScroll.trailingAnchor constraintEqualToAnchor:self.listColumn.trailingAnchor],
+        [self.listScroll.bottomAnchor constraintEqualToAnchor:self.listColumn.bottomAnchor],
 
-        [self.filterField.topAnchor constraintEqualToAnchor:self.typeChips.bottomAnchor constant:6],
-        [self.filterField.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor constant:10],
-        [self.filterField.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor constant:-10],
-        [self.filterField.heightAnchor constraintEqualToConstant:28],
-
-        [filterRow.topAnchor constraintEqualToAnchor:self.filterField.bottomAnchor constant:4],
-        [filterRow.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor constant:10],
-        [filterRow.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentColumn.trailingAnchor constant:-10],
-
-        [self.splitView.topAnchor constraintEqualToAnchor:filterRow.bottomAnchor constant:6],
+        [self.splitView.topAnchor constraintEqualToAnchor:self.topBar.bottomAnchor constant:2],
         [self.splitView.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor],
         [self.splitView.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor],
-        [self.splitView.bottomAnchor constraintEqualToAnchor:self.statusBar.topAnchor constant:-4],
+        [self.splitView.bottomAnchor constraintEqualToAnchor:self.statusBar.topAnchor constant:-2],
 
-        [self.statusBar.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor constant:10],
-        [self.statusBar.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor constant:-10],
-        [self.statusBar.bottomAnchor constraintEqualToAnchor:self.contentColumn.bottomAnchor constant:-6],
+        [self.statusBar.leadingAnchor constraintEqualToAnchor:self.contentColumn.leadingAnchor constant:8],
+        [self.statusBar.trailingAnchor constraintEqualToAnchor:self.contentColumn.trailingAnchor constant:-8],
+        [self.statusBar.bottomAnchor constraintEqualToAnchor:self.contentColumn.bottomAnchor constant:-4],
 
         [self.emptyLabel.centerXAnchor constraintEqualToAnchor:self.listScroll.centerXAnchor],
         [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.listScroll.centerYAnchor],
         [self.emptyLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.listScroll.leadingAnchor constant:16],
         [self.emptyLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.listScroll.trailingAnchor constant:-16],
 
-        [self.detailChrome.topAnchor constraintEqualToAnchor:self.detailPane.topAnchor constant:10],
-        [self.detailChrome.leadingAnchor constraintEqualToAnchor:self.detailPane.leadingAnchor constant:10],
-        [self.detailChrome.trailingAnchor constraintEqualToAnchor:self.detailPane.trailingAnchor constant:-10],
+        [self.detailChrome.topAnchor constraintEqualToAnchor:self.detailPane.topAnchor],
+        [self.detailChrome.leadingAnchor constraintEqualToAnchor:self.detailPane.leadingAnchor],
+        [self.detailChrome.trailingAnchor constraintEqualToAnchor:self.detailPane.trailingAnchor],
 
-        [self.detailTabs.widthAnchor constraintEqualToAnchor:self.detailChrome.widthAnchor],
-        [self.summaryCard.widthAnchor constraintEqualToAnchor:self.detailChrome.widthAnchor],
+        [self.detailTabs.widthAnchor constraintEqualToAnchor:self.detailChrome.widthAnchor constant:-12],
 
         [self.summaryLabel.topAnchor constraintEqualToAnchor:self.summaryCard.topAnchor constant:8],
         [self.summaryLabel.leadingAnchor constraintEqualToAnchor:self.summaryCard.leadingAnchor constant:10],
         [self.summaryLabel.trailingAnchor constraintEqualToAnchor:self.summaryCard.trailingAnchor constant:-10],
         [self.summaryLabel.bottomAnchor constraintEqualToAnchor:self.summaryCard.bottomAnchor constant:-8],
 
-        [self.detailBodyHost.topAnchor constraintEqualToAnchor:self.detailChrome.bottomAnchor constant:8],
-        [self.detailBodyHost.leadingAnchor constraintEqualToAnchor:self.detailPane.leadingAnchor constant:10],
-        [self.detailBodyHost.trailingAnchor constraintEqualToAnchor:self.detailPane.trailingAnchor constant:-10],
-        [self.detailBodyHost.bottomAnchor constraintEqualToAnchor:self.detailPane.bottomAnchor constant:-10],
+        [self.detailBodyHost.topAnchor constraintEqualToAnchor:self.detailChrome.bottomAnchor constant:4],
+        [self.detailBodyHost.leadingAnchor constraintEqualToAnchor:self.detailPane.leadingAnchor constant:6],
+        [self.detailBodyHost.trailingAnchor constraintEqualToAnchor:self.detailPane.trailingAnchor constant:-6],
+        [self.detailBodyHost.bottomAnchor constraintEqualToAnchor:self.detailPane.bottomAnchor constant:-6],
+
+        [self.summaryCard.topAnchor constraintEqualToAnchor:self.detailBodyHost.topAnchor],
+        [self.summaryCard.leadingAnchor constraintEqualToAnchor:self.detailBodyHost.leadingAnchor],
+        [self.summaryCard.trailingAnchor constraintEqualToAnchor:self.detailBodyHost.trailingAnchor],
+        [self.summaryCard.bottomAnchor constraintLessThanOrEqualToAnchor:self.detailBodyHost.bottomAnchor],
 
         [self.headersScroll.topAnchor constraintEqualToAnchor:self.detailBodyHost.topAnchor],
         [self.headersScroll.leadingAnchor constraintEqualToAnchor:self.detailBodyHost.leadingAnchor],
@@ -1254,7 +1281,11 @@ static const CGFloat kResizeHandleWidth = 8.0;
     self.failFilterButton.state = s.filterFailuresOnly ? NSControlStateValueOn : NSControlStateValueOff;
     self.thirdPartyButton.state = s.filterThirdPartyOnly ? NSControlStateValueOn : NSControlStateValueOff;
     self.slowButton.state = s.filterSlowOnly ? NSControlStateValueOn : NSControlStateValueOff;
-    self.detailTabs.selectedSegment = s.detailSegment;
+    // 旧版曾有「响应/时序」段索引，越界则回摘要。
+    NSInteger seg = s.detailSegment;
+    if (seg < 0 || seg > 2) seg = 0;
+    self.detailTabs.selectedSegment = seg;
+    s.detailSegment = seg;
 }
 
 - (void)reloadListPreservingSelection {
@@ -1324,12 +1355,12 @@ static const CGFloat kResizeHandleWidth = 8.0;
         [cell addSubview:sub];
         cell.textField = title;
         [NSLayoutConstraint activateConstraints:@[
-            [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:8],
-            [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-8],
-            [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:5],
+            [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
+            [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+            [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:3],
             [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
             [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
-            [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:1],
+            [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:0],
         ]];
     }
     if (row < 0 || row >= (NSInteger)self.displayedEntries.count) return cell;
@@ -1337,12 +1368,14 @@ static const CGFloat kResizeHandleWidth = 8.0;
     NSTextField *title = [cell viewWithTag:1];
     NSTextField *sub = [cell viewWithTag:2];
     NSString *method = e.method.length ? e.method : @"GET";
+    title.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     title.stringValue = [NSString stringWithFormat:@"%@  %@   %@", method, e.shortName, e.displayStatus];
     if (e.failed || e.statusCode >= 400) {
         title.textColor = [NSColor systemRedColor];
     } else {
         title.textColor = [NSColor labelColor];
     }
+    sub.font = [NSFont systemFontOfSize:10];
     sub.stringValue = [NSString stringWithFormat:@"%@ · %@ · %@ · %@",
                        e.host.length ? e.host : @"—",
                        BrowserNetworkResourceTypeDisplayName(e.resourceType),
@@ -1384,12 +1417,13 @@ static const CGFloat kResizeHandleWidth = 8.0;
 #pragma mark - Detail
 
 - (void)showDetailBodyMode:(NSString *)mode {
-    // mode: none | headers | preview | text
+    // mode: summary | headers | preview | text | none
+    BOOL summary = [mode isEqualToString:@"summary"];
     BOOL headers = [mode isEqualToString:@"headers"];
     BOOL preview = [mode isEqualToString:@"preview"];
     BOOL text = [mode isEqualToString:@"text"];
-    BOOL showBody = headers || preview || text;
-    self.detailBodyHost.hidden = !showBody;
+    self.detailBodyHost.hidden = !(summary || headers || preview || text);
+    self.summaryCard.hidden = !summary;
     self.headersScroll.hidden = !headers;
     self.previewHost.hidden = !preview;
     self.responseColumn.hidden = !text;
@@ -1399,11 +1433,34 @@ static const CGFloat kResizeHandleWidth = 8.0;
     }
 }
 
+- (void)updateContextualActionsForEntry:(BrowserNetworkEntry *)e segment:(NSInteger)seg {
+    // 各 Tab 只露出与自己相关的动作；摘要/标头不显示正文工具条。
+    BOOL showBar = (seg == 0 || seg == 2) && (e != nil);
+    self.detailActionRow.hidden = !showBar;
+    if (!showBar) {
+        self.htmlModeButton.hidden = YES;
+        return;
+    }
+    BOOL isPreview = (seg == 2);
+    BOOL isSummary = (seg == 0);
+    self.formatButton.hidden = !isPreview;
+    self.htmlModeButton.hidden = !(isPreview && e.isHTMLLike && e.bodyText.length > 0);
+    self.refetchButton.hidden = !isPreview;
+    self.bodyCopyButton.hidden = !isPreview;
+    self.urlCopyButton.hidden = !isSummary;
+    self.inspectorButton.hidden = !isSummary;
+    if (isPreview) {
+        [self updateHTMLModeButtonForEntry:e segment:seg];
+    }
+}
+
 - (void)updateDetailVisibility {
     NSInteger seg = self.detailTabs.selectedSegment;
-    if (seg == 1) {
+    if (seg == 0) {
+        [self showDetailBodyMode:@"summary"];
+    } else if (seg == 1) {
         [self showDetailBodyMode:@"headers"];
-    } else if (seg == 2 || seg == 3) {
+    } else if (seg == 2) {
         // refreshDetail 按类型决定 preview / text
         [self showDetailBodyMode:@"text"];
     } else {
@@ -1506,45 +1563,37 @@ static const CGFloat kResizeHandleWidth = 8.0;
 }
 
 - (NSString *)compactSummaryForEntry:(BrowserNetworkEntry *)e segment:(NSInteger)seg {
+    (void)seg;
     NSString *badge = [self bodySourceBadge:e];
     NSMutableString *sum = [NSMutableString string];
-    if (seg == 0 || seg == 4) {
-        [sum appendFormat:@"%@ %@  ·  %@  ·  %@  ·  %@",
-         e.method ?: @"GET", e.displayStatus,
-         BrowserNetworkResourceTypeDisplayName(e.resourceType),
-         e.displaySize, e.displayDuration];
-        if (e.fromCache) [sum appendString:@"  ·  缓存"];
-        [sum appendFormat:@"\n%@", e.urlString ?: @""];
-        if (badge.length) [sum appendFormat:@"\n正文来源：%@", badge];
-        if (e.bodyState == BrowserNetworkBodyStateLoading) [sum appendString:@"\n正在加载正文…"];
-        if (e.bodyState == BrowserNetworkBodyStateFailed) [sum appendFormat:@"\n正文失败：%@", e.bodyError ?: @""];
-        if (e.bodyText.length) [sum appendFormat:@"\n正文长度：%lu 字符", (unsigned long)e.bodyText.length];
-        if (seg == 4) [sum appendFormat:@"\n时序：总耗时 %@", e.displayDuration];
-    } else {
-        // 预览/响应/标头：单行紧凑元信息，把空间留给正文。
-        [sum appendFormat:@"%@ %@  ·  %@  ·  %@  ·  %@",
-         e.method ?: @"GET", e.displayStatus,
-         BrowserNetworkResourceTypeDisplayName(e.resourceType),
-         e.displaySize, e.displayDuration];
-        if (badge.length) [sum appendFormat:@"  ·  %@", badge];
-        if (e.bodyState == BrowserNetworkBodyStateLoading) [sum appendString:@"  ·  加载中…"];
-        if (e.bodyState == BrowserNetworkBodyStateFailed) [sum appendFormat:@"  ·  失败：%@", e.bodyError ?: @""];
-        if (e.bodyText.length > 0) [sum appendFormat:@"  ·  %lu 字符", (unsigned long)e.bodyText.length];
-        [sum appendFormat:@"\n%@", e.urlString ?: @""];
+    [sum appendFormat:@"%@ %@  ·  %@  ·  %@  ·  %@",
+     e.method ?: @"GET", e.displayStatus,
+     BrowserNetworkResourceTypeDisplayName(e.resourceType),
+     e.displaySize, e.displayDuration];
+    if (e.fromCache) [sum appendString:@"  ·  缓存"];
+    [sum appendFormat:@"\n%@", e.urlString ?: @""];
+    if (badge.length) [sum appendFormat:@"\n正文来源：%@", badge];
+    if (e.bodyState == BrowserNetworkBodyStateLoading) [sum appendString:@"\n正在加载正文…"];
+    if (e.bodyState == BrowserNetworkBodyStateFailed) [sum appendFormat:@"\n正文失败：%@", e.bodyError ?: @""];
+    if (e.bodyText.length) [sum appendFormat:@"\n正文长度：%lu 字符", (unsigned long)e.bodyText.length];
+    [sum appendFormat:@"\n\n时序\n总耗时：%@", e.displayDuration];
+    if (e.startTime > 0) {
+        [sum appendFormat:@"\n开始：%.3f s（相对会话）", e.startTime];
     }
     return sum;
 }
 
 - (void)refreshDetail {
     BrowserNetworkEntry *e = self.activeSession.selectedEntry;
-    CGFloat labelW = MAX(self.detailPane.bounds.size.width - 44, 160);
+    CGFloat labelW = MAX(self.detailPane.bounds.size.width - 28, 160);
     self.summaryLabel.preferredMaxLayoutWidth = labelW;
     if (self.summaryCard.layer) {
         self.summaryCard.layer.backgroundColor = [NSColor.textBackgroundColor colorWithAlphaComponent:0.72].CGColor;
     }
 
     if (!e) {
-        [self showDetailBodyMode:@"none"];
+        [self showDetailBodyMode:@"summary"];
+        [self updateContextualActionsForEntry:nil segment:self.detailTabs.selectedSegment];
         self.htmlModeButton.hidden = YES;
         self.htmlRenderMode = NO;
         self.htmlPreviewEntryID = nil;
@@ -1563,60 +1612,52 @@ static const CGFloat kResizeHandleWidth = 8.0;
         e.bodyState = BrowserNetworkBodyStateNone;
         e.bodyError = nil;
     }
-    self.summaryLabel.stringValue = [self compactSummaryForEntry:e segment:seg];
-    [self updateHTMLModeButtonForEntry:e segment:seg];
+    [self updateContextualActionsForEntry:e segment:seg];
 
-    NSMutableString *headers = [NSMutableString string];
-    [headers appendFormat:@"%@ %@\n\n", e.method ?: @"GET", e.urlString ?: @""];
-    [headers appendString:@"— 请求头 —\n"];
-    [headers appendString:[self maskedHeadersString:e.requestHeaders ?: @{}]];
-    [headers appendFormat:@"\n— 响应 %@ —\n", e.displayStatus];
-    [headers appendString:[self maskedHeadersString:e.responseHeaders ?: @{}]];
-    self.headersView.string = headers;
-
-    if (seg == 2) {
-        if (e.isImageLike && e.bodyData.length) {
-            [self showDetailBodyMode:@"preview"];
-            NSImage *img = [[NSImage alloc] initWithData:e.bodyData];
-            self.imagePreview.image = img;
-            self.imagePreview.hidden = (img == nil);
-            self.htmlPreview.hidden = YES;
-        } else if (e.isHTMLLike && e.bodyText.length && self.htmlRenderMode) {
-            // 用户显式切换到网页渲染；同一封存正文不因列表刷新反复 load。
-            [self showDetailBodyMode:@"preview"];
-            self.imagePreview.hidden = YES;
-            self.imagePreview.image = nil;
-            self.htmlPreview.hidden = NO;
-            if (![self.htmlPreviewEntryID isEqualToString:e.entryID]) {
-                [self.htmlPreview loadHTMLString:e.bodyText baseURL:[NSURL URLWithString:@"about:blank"]];
-                self.htmlPreviewEntryID = e.entryID;
-            }
-        } else {
-            // 默认纯文本（含 HTML 文档源码）。
-            [self showDetailBodyMode:@"text"];
-            if (!self.htmlRenderMode) {
-                self.htmlPreviewEntryID = nil;
-            }
-            NSString *placeholder = (e.resourceType == BrowserNetworkResourceTypeXHR)
-                ? [self xhrBodyMissingHint]
-                : @"（无可预览内容。静态资源可点「重新获取」；XHR 请刷新页面以在请求当下捕获。）";
-            if (e.resourceType == BrowserNetworkResourceTypeXHR
-                && e.bodySource != BrowserNetworkBodySourceXHRHook
-                && e.bodyText.length == 0
-                && !e.bodySealed) {
-                e.bodyState = BrowserNetworkBodyStateNone;
-                e.bodyError = nil;
-            }
-            [self fillResponseTextForEntry:e emptyPlaceholder:placeholder];
-        }
-    } else if (seg == 3) {
-        [self showDetailBodyMode:@"text"];
-        // 切到「响应」Tab 只影响展示，不毁掉用户在「预览」里的模式偏好（回到预览 Tab 仍可续看网页）。
+    if (seg == 0) {
+        self.summaryLabel.stringValue = [self compactSummaryForEntry:e segment:seg];
+        [self showDetailBodyMode:@"summary"];
         self.htmlPreviewEntryID = nil;
-        [self updateHTMLModeButtonForEntry:e segment:seg];
+        return;
+    }
+
+    if (seg == 1) {
+        NSMutableString *headers = [NSMutableString string];
+        [headers appendFormat:@"%@ %@\n\n", e.method ?: @"GET", e.urlString ?: @""];
+        [headers appendString:@"— 请求头 —\n"];
+        [headers appendString:[self maskedHeadersString:e.requestHeaders ?: @{}]];
+        [headers appendFormat:@"\n— 响应 %@ —\n", e.displayStatus];
+        [headers appendString:[self maskedHeadersString:e.responseHeaders ?: @{}]];
+        self.headersView.string = headers;
+        [self showDetailBodyMode:@"headers"];
+        self.htmlPreviewEntryID = nil;
+        return;
+    }
+
+    // seg == 2 预览（含原「响应」正文能力）
+    if (e.isImageLike && e.bodyData.length) {
+        [self showDetailBodyMode:@"preview"];
+        NSImage *img = [[NSImage alloc] initWithData:e.bodyData];
+        self.imagePreview.image = img;
+        self.imagePreview.hidden = (img == nil);
+        self.htmlPreview.hidden = YES;
+    } else if (e.isHTMLLike && e.bodyText.length && self.htmlRenderMode) {
+        [self showDetailBodyMode:@"preview"];
+        self.imagePreview.hidden = YES;
+        self.imagePreview.image = nil;
+        self.htmlPreview.hidden = NO;
+        if (![self.htmlPreviewEntryID isEqualToString:e.entryID]) {
+            [self.htmlPreview loadHTMLString:e.bodyText baseURL:[NSURL URLWithString:@"about:blank"]];
+            self.htmlPreviewEntryID = e.entryID;
+        }
+    } else {
+        [self showDetailBodyMode:@"text"];
+        if (!self.htmlRenderMode) {
+            self.htmlPreviewEntryID = nil;
+        }
         NSString *placeholder = (e.resourceType == BrowserNetworkResourceTypeXHR)
             ? [self xhrBodyMissingHint]
-            : @"（无正文。静态资源可点「重新获取」。）";
+            : @"（无可预览内容。静态资源可点「重新获取」；XHR 请刷新页面以在请求当下捕获。）";
         if (e.resourceType == BrowserNetworkResourceTypeXHR
             && e.bodySource != BrowserNetworkBodySourceXHRHook
             && e.bodyText.length == 0
@@ -1625,14 +1666,6 @@ static const CGFloat kResizeHandleWidth = 8.0;
             e.bodyError = nil;
         }
         [self fillResponseTextForEntry:e emptyPlaceholder:placeholder];
-    } else if (seg == 1) {
-        [self showDetailBodyMode:@"headers"];
-        self.htmlPreviewEntryID = nil;
-        [self updateHTMLModeButtonForEntry:e segment:seg];
-    } else {
-        [self showDetailBodyMode:@"none"];
-        self.htmlPreviewEntryID = nil;
-        [self updateHTMLModeButtonForEntry:e segment:seg];
     }
 }
 
