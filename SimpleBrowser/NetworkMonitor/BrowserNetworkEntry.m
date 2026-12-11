@@ -18,41 +18,77 @@ static NSString *BN_Lower(NSString *s) {
     return s.lowercaseString ?: @"";
 }
 
+static NSString *BN_PathExtension(NSString *urlString) {
+    if (urlString.length == 0) return @"";
+    NSURL *url = [NSURL URLWithString:urlString];
+    NSString *ext = BN_Lower(url.pathExtension);
+    if (ext.length) return ext;
+    // 无合法 NSURL 或无扩展名时，从 path 末段兜底（去掉 query/fragment）
+    NSString *path = url.path.length ? url.path : urlString;
+    NSRange q = [path rangeOfString:@"?"];
+    if (q.location != NSNotFound) path = [path substringToIndex:q.location];
+    NSRange h = [path rangeOfString:@"#"];
+    if (h.location != NSNotFound) path = [path substringToIndex:h.location];
+    return BN_Lower(path.pathExtension);
+}
+
 BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *initiator, NSString *mime, NSString *urlString) {
     NSString *ini = BN_Lower(initiator);
     NSString *m = BN_Lower(mime);
-    NSString *u = BN_Lower(urlString);
-    NSURL *url = urlString.length ? [NSURL URLWithString:urlString] : nil;
-    NSString *ext = BN_Lower(url.pathExtension);
+    NSString *ext = BN_PathExtension(urlString);
 
-    if ([ini isEqualToString:@"navigation"] || [ini isEqualToString:@"document"] || [m containsString:@"text/html"]) {
+    // 1) MIME / 扩展名优先：Performance 的 initiatorType=link 会覆盖 stylesheet、
+    //    preload/modulepreload（含 JS）、icon 等，不能仅凭 link/css 就标成 CSS。
+    if ([m containsString:@"text/html"] || [m containsString:@"application/xhtml"]
+        || [ext isEqualToString:@"html"] || [ext isEqualToString:@"htm"]) {
+        return BrowserNetworkResourceTypeDocument;
+    }
+    if ([m containsString:@"text/css"] || [ext isEqualToString:@"css"]) {
+        return BrowserNetworkResourceTypeStylesheet;
+    }
+    if ([m containsString:@"javascript"] || [m containsString:@"ecmascript"]
+        || [ext isEqualToString:@"js"] || [ext isEqualToString:@"mjs"] || [ext isEqualToString:@"cjs"]) {
+        return BrowserNetworkResourceTypeScript;
+    }
+    if ([m hasPrefix:@"image/"] || [m containsString:@"svg"]
+        || [@[ @"png", @"jpg", @"jpeg", @"gif", @"webp", @"svg", @"ico", @"avif", @"bmp" ] containsObject:ext]) {
+        return BrowserNetworkResourceTypeImage;
+    }
+    if ([m hasPrefix:@"font/"] || [m containsString:@"font-woff"] || [m containsString:@"sfnt"]
+        || [@[ @"woff", @"woff2", @"ttf", @"otf", @"eot" ] containsObject:ext]) {
+        return BrowserNetworkResourceTypeFont;
+    }
+    if ([m hasPrefix:@"video/"] || [m hasPrefix:@"audio/"]
+        || [@[ @"mp4", @"webm", @"mp3", @"m4a", @"wav" ] containsObject:ext]) {
+        return BrowserNetworkResourceTypeMedia;
+    }
+    if ([m containsString:@"json"] || [ext isEqualToString:@"json"]) {
+        return BrowserNetworkResourceTypeXHR;
+    }
+
+    // 2) 明确的 initiator（不含 link/css：二者语义过宽）
+    if ([ini isEqualToString:@"navigation"] || [ini isEqualToString:@"document"]) {
         return BrowserNetworkResourceTypeDocument;
     }
     if ([ini isEqualToString:@"xmlhttprequest"] || [ini isEqualToString:@"fetch"] || [ini isEqualToString:@"beacon"]) {
         return BrowserNetworkResourceTypeXHR;
     }
-    if ([ini isEqualToString:@"css"] || [ini isEqualToString:@"link"] || [m containsString:@"text/css"] || [ext isEqualToString:@"css"]) {
-        return BrowserNetworkResourceTypeStylesheet;
-    }
-    if ([ini isEqualToString:@"script"] || [m containsString:@"javascript"] || [m containsString:@"ecmascript"]
-        || [ext isEqualToString:@"js"] || [ext isEqualToString:@"mjs"]) {
+    if ([ini isEqualToString:@"script"]) {
         return BrowserNetworkResourceTypeScript;
     }
-    if ([ini isEqualToString:@"img"] || [ini isEqualToString:@"image"]
-        || [m hasPrefix:@"image/"]
-        || [@[ @"png", @"jpg", @"jpeg", @"gif", @"webp", @"svg", @"ico", @"avif", @"bmp" ] containsObject:ext]) {
+    if ([ini isEqualToString:@"img"] || [ini isEqualToString:@"image"] || [ini isEqualToString:@"icon"]) {
         return BrowserNetworkResourceTypeImage;
     }
-    if ([m hasPrefix:@"font/"] || [ini isEqualToString:@"css"] || [@[ @"woff", @"woff2", @"ttf", @"otf", @"eot" ] containsObject:ext]) {
-        if ([@[ @"woff", @"woff2", @"ttf", @"otf", @"eot" ] containsObject:ext] || [m hasPrefix:@"font/"] || [m containsString:@"font"]) {
-            return BrowserNetworkResourceTypeFont;
-        }
-    }
-    if ([m hasPrefix:@"video/"] || [m hasPrefix:@"audio/"] || [@[ @"mp4", @"webm", @"mp3", @"m4a", @"wav" ] containsObject:ext]) {
+    if ([ini isEqualToString:@"video"] || [ini isEqualToString:@"audio"] || [ini isEqualToString:@"media"]) {
         return BrowserNetworkResourceTypeMedia;
     }
-    if ([m containsString:@"json"] || [ext isEqualToString:@"json"]) {
-        return BrowserNetworkResourceTypeXHR;
+
+    // 3) 弱 initiator：无 MIME/扩展名时再回退
+    //    - link：典型是 <link rel=stylesheet>，也用于 preload；无其它线索时归 CSS
+    //    - css：表示「由样式表触发的子资源」（@font-face / background / @import）；
+    //      @import 的 CSS 已由扩展名/MIME 覆盖；裸 css 更可能是字体/图，归「其他」避免污染 CSS 桶
+    if ([ini isEqualToString:@"link"]) {
+        return BrowserNetworkResourceTypeStylesheet;
     }
     return BrowserNetworkResourceTypeOther;
 }
@@ -229,10 +265,13 @@ BrowserNetworkResourceType BrowserNetworkResourceTypeFromInitiator(NSString *ini
         self.encodedBodySize = encodedBodySize;
     }
     BrowserNetworkResourceType inferred = BrowserNetworkResourceTypeFromInitiator(initiator, self.mimeType, self.urlString ?: name);
-    if (self.resourceType == BrowserNetworkResourceTypeOther || inferred != BrowserNetworkResourceTypeOther) {
-        if (self.resourceType == BrowserNetworkResourceTypeOther) {
-            self.resourceType = inferred;
-        }
+    if (self.resourceType == BrowserNetworkResourceTypeOther) {
+        self.resourceType = inferred;
+    } else if (inferred != BrowserNetworkResourceTypeOther
+               && inferred != self.resourceType
+               && (self.mimeType.length > 0 || BN_PathExtension(self.urlString ?: name).length > 0)) {
+        // 已有 MIME/扩展名时，用更准确的推断纠正（例如 link 预加载的 .js 曾被标成 CSS）
+        self.resourceType = inferred;
     }
     if (durationMs > 0 || transferSize >= 0 || encodedBodySize >= 0) {
         // Timing 完成态：锁定，避免缓冲重拉或同 URL 再请求改写本行。
