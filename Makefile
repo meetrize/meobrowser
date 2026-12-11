@@ -117,6 +117,7 @@ BROWSER_SOURCES := $(BROWSER_SRC_DIR)/main.m \
                    $(BROWSER_SRC_DIR)/Developer/BrowserDOMInspectorRowView.m \
                    $(BROWSER_SRC_DIR)/Developer/BrowserDOMInspectorPanel.m \
                    $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkEntry.m \
+                   $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkSyntaxHighlighter.m \
                    $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkPreferences.m \
                    $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkSession.m \
                    $(BROWSER_SRC_DIR)/NetworkMonitor/BrowserNetworkResourceLoadProbe.m \

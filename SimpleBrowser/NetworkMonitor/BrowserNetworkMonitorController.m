@@ -4,6 +4,7 @@
 #import "BrowserNetworkPreferences.h"
 #import "BrowserNetworkCaptureService.h"
 #import "BrowserNetworkBodyLoader.h"
+#import "BrowserNetworkSyntaxHighlighter.h"
 #import "BrowserDOMInspectorController.h"
 #import "BrowserTab.h"
 #import "AppDelegate.h"
@@ -2466,6 +2467,10 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     if (!e) return NO;
     // 已封存快照：不再自动取正文（避免用「当前页」覆盖历史请求）。
     if (e.bodySealed) return NO;
+    // 无有效 URL 时不要自动取正文（只会得到「无效 URL」假失败）。
+    if (e.urlString.length == 0) return NO;
+    NSURL *url = [NSURL URLWithString:e.urlString];
+    if (url.scheme.length == 0) return NO;
     // XHR/Fetch 禁止点选后自动重放；只展示请求当下钩子已截获的正文。
     if (e.resourceType == BrowserNetworkResourceTypeXHR) return NO;
     if (e.bodyState == BrowserNetworkBodyStateLoading) return NO;
@@ -2526,11 +2531,47 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     return body;
 }
 
+- (BrowserNetworkSyntaxKind)syntaxKindForEntry:(BrowserNetworkEntry *)e {
+    if (!e) return BrowserNetworkSyntaxKindNone;
+    NSString *mime = e.mimeType.lowercaseString ?: @"";
+    NSString *ext = e.urlString.lowercaseString.pathExtension ?: @"";
+    if (e.isJSONLike || [mime containsString:@"json"] || [ext isEqualToString:@"json"] || [ext isEqualToString:@"map"]) {
+        return BrowserNetworkSyntaxKindJSON;
+    }
+    if (e.resourceType == BrowserNetworkResourceTypeScript
+        || [mime containsString:@"javascript"] || [mime containsString:@"ecmascript"]
+        || [ext isEqualToString:@"js"] || [ext isEqualToString:@"mjs"] || [ext isEqualToString:@"cjs"]) {
+        return BrowserNetworkSyntaxKindJavaScript;
+    }
+    if (e.resourceType == BrowserNetworkResourceTypeStylesheet
+        || [mime containsString:@"text/css"] || [ext isEqualToString:@"css"]) {
+        return BrowserNetworkSyntaxKindCSS;
+    }
+    return BrowserNetworkSyntaxKindNone;
+}
+
+- (NSFont *)responsePreviewFont {
+    return [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+}
+
+- (NSAttributedString *)attributedPreviewBody:(NSString *)body forEntry:(BrowserNetworkEntry *)e {
+    NSFont *font = [self responsePreviewFont];
+    BrowserNetworkSyntaxKind kind = [self syntaxKindForEntry:e];
+    // 仅对「不重」的正文着色，避免大文件正则扫整篇卡主线程。
+    if (kind != BrowserNetworkSyntaxKindNone && body.length > 0 && body.length <= kHeavyTextChars) {
+        return [BrowserNetworkSyntaxHighlighter attributedStringFromText:body kind:kind font:font];
+    }
+    return [[NSAttributedString alloc] initWithString:body ?: @"" attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: [NSColor labelColor],
+    }];
+}
+
 - (void)fillResponseTextForEntry:(BrowserNetworkEntry *)e emptyPlaceholder:(NSString *)placeholder {
     NSString *body = [self previewTextForEntry:e];
+    BrowserNetworkSyntaxKind kind = [self syntaxKindForEntry:e];
     BOOL allowPretty = (body.length > 0 && body.length <= kHeavyTextChars
-                        && (e.isJSONLike || [e.mimeType.lowercaseString containsString:@"json"]
-                            || [e.urlString.lowercaseString.pathExtension isEqualToString:@"json"]));
+                        && kind == BrowserNetworkSyntaxKindJSON);
     if (allowPretty) {
         body = [self prettyJSONIfNeeded:body];
     }
@@ -2543,11 +2584,13 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
         }
     }
 
-    NSString *fp = [NSString stringWithFormat:@"%@|%lu|%d|%lu",
+    NSString *fp = [NSString stringWithFormat:@"%@|%lu|%d|%lu|%d|%ld",
                     e.entryID ?: @"",
                     (unsigned long)e.bodyText.length,
                     e.bodyPreviewExpanded ? 1 : 0,
-                    (unsigned long)body.length];
+                    (unsigned long)body.length,
+                    self.prettyFormat ? 1 : 0,
+                    (long)kind];
     if ([fp isEqualToString:self.detailTextFingerprint]
         && self.responseView.string.length > 0
         && self.findQuery.length == 0) {
@@ -2558,7 +2601,8 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     // 先清查找态，避免对旧 attributedString 做重活。
     [self.findRanges removeAllObjects];
     self.findCountLabel.stringValue = @"";
-    self.responseView.string = body;
+    NSAttributedString *display = [self attributedPreviewBody:body forEntry:e];
+    [self.responseView.textStorage setAttributedString:display];
 
     NSClipView *clip = self.responseScroll.contentView;
     CGFloat width = MAX(clip.bounds.size.width, self.responseColumn.bounds.size.width);
@@ -2644,8 +2688,8 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
         }
     }
     [sum appendFormat:@"\n\n时序\n总耗时：%@", e.displayDuration];
-    if (e.startTime > 0) {
-        [sum appendFormat:@"\n开始：%.3f s（相对会话）", e.startTime];
+    if (e.clockTimeHM.length) {
+        [sum appendFormat:@"\n开始：%@", e.clockTimeHM];
     }
     return sum;
 }
@@ -2769,14 +2813,27 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     NSString *q = self.findQuery;
     if (q.length == 0 || text.length == 0) {
         self.findCountLabel.stringValue = @"";
+        // 清空查找时恢复语法着色（若当前是可着色正文）。
+        BrowserNetworkEntry *e = self.activeSession.selectedEntry;
+        if (e && text.length <= kHeavyTextChars) {
+            NSAttributedString *display = [self attributedPreviewBody:text forEntry:e];
+            [self.responseView.textStorage setAttributedString:display];
+        }
         return;
+    }
+    // 在语法着色基础上叠加查找高亮，避免找词时丢掉着色。
+    BrowserNetworkEntry *e = self.activeSession.selectedEntry;
+    NSMutableAttributedString *attr = nil;
+    if (e && text.length <= kHeavyTextChars) {
+        attr = [[self attributedPreviewBody:text forEntry:e] mutableCopy];
+    } else {
+        attr = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
+            NSFontAttributeName: [self responsePreviewFont],
+            NSForegroundColorAttributeName: [NSColor labelColor]
+        }];
     }
     // 超大文本查找只扫前缀，避免主线程扫描整篇卡死。
     NSUInteger scanLen = MIN(text.length, (NSUInteger)(128 * 1024));
-    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
-        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
-        NSForegroundColorAttributeName: [NSColor labelColor]
-    }];
     if (q.length > 0 && scanLen > 0) {
         NSRange search = NSMakeRange(0, scanLen);
         NSUInteger hitCap = 500;

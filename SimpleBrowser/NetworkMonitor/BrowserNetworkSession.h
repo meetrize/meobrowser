@@ -40,6 +40,8 @@ typedef NS_ENUM(NSInteger, BrowserNetworkFilterType) {
 - (void)beginPageLoadClearingIfNeeded;
 - (void)clear;
 - (void)upsertEntry:(BrowserNetworkEntry *)entry;
+/// 丢弃无有效 URL 的幽灵行（ResourceLoad 空壳等）。
+- (void)removeEntry:(BrowserNetworkEntry *)entry;
 /// 为已有条目登记额外 loadKey（例如 Timing 的 name+startTime），便于缓冲重放命中同一行而不覆盖其它同 URL 请求。
 - (void)registerAliasKey:(NSString *)key forEntry:(BrowserNetworkEntry *)entry;
 - (nullable BrowserNetworkEntry *)entryWithResourceLoadKey:(NSString *)key;

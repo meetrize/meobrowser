@@ -144,10 +144,40 @@ static const NSUInteger kMaxEntries = 2000;
     }
 }
 
+- (void)removeEntry:(BrowserNetworkEntry *)entry {
+    if (!entry) return;
+    NSUInteger idx = [self.entries indexOfObjectIdenticalTo:entry];
+    if (idx != NSNotFound) {
+        [self.entries removeObjectAtIndex:idx];
+    }
+    if (entry.resourceLoadKey.length && _byLoadKey[entry.resourceLoadKey] == entry) {
+        [_byLoadKey removeObjectForKey:entry.resourceLoadKey];
+    }
+    // 清掉可能登记过的别名 key
+    NSArray<NSString *> *aliasKeys = _byLoadKey.allKeys;
+    for (NSString *k in aliasKeys) {
+        if (_byLoadKey[k] == entry) {
+            [_byLoadKey removeObjectForKey:k];
+        }
+    }
+    if (entry.urlString.length && _byURL[entry.urlString] == entry) {
+        [_byURL removeObjectForKey:entry.urlString];
+    }
+    if (self.selectedEntry == entry) {
+        self.selectedEntry = nil;
+    }
+    [self postChange];
+}
+
 - (void)upsertEntry:(BrowserNetworkEntry *)entry {
     if (!entry) return;
     // 已在列表中的对象再次 upsert：只更新索引，绝不按 URL 并到别的行。
     if ([self.entries containsObject:entry]) {
+        if (entry.urlString.length == 0) {
+            // 幽灵空壳：无 URL 不留在列表里
+            [self removeEntry:entry];
+            return;
+        }
         // 禁止把历史行的 pageLoadID「抬」到当前世代。
         if (!entry.snapshotLocked) {
             entry.pageLoadID = self.pageLoadID;
@@ -177,9 +207,16 @@ static const NSUInteger kMaxEntries = 2000;
         }
         if (existing.urlString.length) {
             _byURL[existing.urlString] = existing;
+        } else {
+            [self removeEntry:existing];
+            return;
         }
         // 不改写已落盘历史条目的 pageLoadID（避免导航后 Timing 回填把旧行「挪」到新世代）。
     } else {
+        // 新建行必须有 URL；WebKit ResourceLoad 偶发 complete-only 空壳不入库。
+        if (entry.urlString.length == 0) {
+            return;
+        }
         entry.pageLoadID = self.pageLoadID;
         [self.entries addObject:entry];
         if (entry.resourceLoadKey.length) {
@@ -257,6 +294,8 @@ static const NSUInteger kMaxEntries = 2000;
     NSTimeInterval slow = prefs.slowRequestThresholdMs;
     NSMutableArray<BrowserNetworkEntry *> *out = [NSMutableArray array];
     for (BrowserNetworkEntry *e in self.entries) {
+        // 无 URL 的幽灵行不展示（防御：正常不应再入库）
+        if (e.urlString.length == 0) continue;
         if ([prefs urlStringIsExcluded:e.urlString]) continue;
         if (![self entry:e matchesFilterType:self.filterType]) continue;
         if (self.filterFailuresOnly && !(e.failed || e.statusCode >= 400)) continue;
