@@ -28,6 +28,8 @@ typedef NS_ENUM(NSInteger, BrowserDownloadState) {
 @property (nonatomic, assign) BOOL hasKnownTotalUnitCount;
 @property (nonatomic, assign) int64_t completedUnitCount;
 @property (nonatomic, assign) int64_t totalUnitCount;
+/// 估算下载速度（字节/秒）；非进行中为 0。
+@property (nonatomic, assign) double bytesPerSecond;
 @property (nonatomic, copy, nullable) NSString *errorMessage;
 @property (nonatomic, strong, nullable) NSDate *createdAt;
 @property (nonatomic, strong, nullable) NSDate *finishedAt;
@@ -35,6 +37,8 @@ typedef NS_ENUM(NSInteger, BrowserDownloadState) {
 @property (nonatomic, assign) BOOL unread;
 
 - (NSString *)statusDescription;
+/// 根据最新已下载字节更新 `bytesPerSecond`（带平滑）。
+- (void)noteProgressSampleWithCompletedUnitCount:(int64_t)completed;
 
 @end
 

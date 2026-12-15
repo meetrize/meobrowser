@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// 菜单栏 Status Item：进入/退出透明模式、退出应用（App 级单例）。
+/// 菜单栏 Status Item：品牌图标、下载旋转指示、透明/摸鱼、下载列表、退出。
 @interface BrowserStatusItemController : NSObject
 
 + (instancetype)sharedController;
@@ -10,7 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// 安装菜单栏图标（可重复调用，仅首次生效）。
 - (void)install;
 
-/// 菜单即将弹出时刷新「进入/退出」文案与勾选。
+/// 刷新模式菜单项勾选，并按下载状态更新图标动画。
 - (void)refreshMenuAppearance;
 
 @end

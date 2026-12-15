@@ -943,6 +943,7 @@ static void CleanupBlobDownloadSession(WKWebView *webView, NSString *sessionID);
         }
         [buffer appendData:chunk];
         item.completedUnitCount = (int64_t)buffer.length;
+        [item noteProgressSampleWithCompletedUnitCount:item.completedUnitCount];
         item.progress = totalSize > 0
             ? MIN(1.0, (double)buffer.length / (double)totalSize)
             : 1.0;
@@ -1164,6 +1165,17 @@ static BOOL MeoOpenDirectoryWithDefaultFileManager(NSURL *directoryURL) {
         return;
     }
     [[NSWorkspace sharedWorkspace] openURL:item.destinationURL];
+}
+
+- (void)openContainingDirectoryForItem:(BrowserDownloadItem *)item {
+    if (!item.destinationURL.isFileURL) {
+        return;
+    }
+    NSURL *directoryURL = [item.destinationURL URLByDeletingLastPathComponent];
+    if (!directoryURL) {
+        return;
+    }
+    MeoOpenDirectoryWithDefaultFileManager(directoryURL);
 }
 
 - (void)removeItem:(BrowserDownloadItem *)item {
@@ -1517,6 +1529,7 @@ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredentia
         BOOL changed = NO;
         if (liveItem.completedUnitCount != completed) {
             liveItem.completedUnitCount = completed;
+            [liveItem noteProgressSampleWithCompletedUnitCount:completed];
             changed = YES;
         }
         if (knownTotal) {

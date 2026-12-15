@@ -468,6 +468,12 @@ $(BROWSER_OBJ_DIR)/%.o: %.m
 	$(CC) $(BROWSER_CFLAGS) -MMD -MP -MF $(@:.o=.d) -isysroot $(SDK_PATH) -c $< -o $@
 
 $(BROWSER_RES_STAMP): $(BROWSER_ICON_SRC) \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate.png \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate@2x.png \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate-1024.png \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate.png \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate@2x.png \
+		$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate-1024.png \
 		$(BROWSER_SRC_DIR)/LoginAssist/login-assist-test.html \
 		$(BROWSER_SRC_DIR)/LoginAssist/FormMemo/form-memo-test.html \
 		$(BROWSER_SRC_DIR)/CaptchaAssist/captcha-assist-test.html \
@@ -514,6 +520,13 @@ $(BROWSER_RES_STAMP): $(BROWSER_ICON_SRC) \
 	mkdir -p $(BROWSER_BUNDLE)/Contents/MacOS $(BROWSER_RES_DIR)
 	$(call WRITE_BROWSER_INFO_PLIST,$(BROWSER_BUNDLE),$(BROWSER_EXECUTABLE),$(BROWSER_DISPLAY_NAME))
 	cp "$(BROWSER_ICON_SRC)" "$(BROWSER_RES_DIR)/$(BROWSER_ICON_NAME).icns"
+	mkdir -p "$(BROWSER_RES_DIR)/StatusItem"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemTemplate.png"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate@2x.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemTemplate@2x.png"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemTemplate-1024.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemTemplate-1024.png"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemSolidTemplate.png"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate@2x.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemSolidTemplate@2x.png"
+	cp "$(BROWSER_SRC_DIR)/Resources/StatusItem/MeoBrowserStatusItemSolidTemplate-1024.png" "$(BROWSER_RES_DIR)/StatusItem/MeoBrowserStatusItemSolidTemplate-1024.png"
 	cp "$(BROWSER_SRC_DIR)/LoginAssist/login-assist-test.html" "$(BROWSER_RES_DIR)/login-assist-test.html"
 	cp "$(BROWSER_SRC_DIR)/LoginAssist/FormMemo/form-memo-test.html" "$(BROWSER_RES_DIR)/form-memo-test.html"
 	cp "$(BROWSER_SRC_DIR)/CaptchaAssist/captcha-assist-test.html" "$(BROWSER_RES_DIR)/captcha-assist-test.html"

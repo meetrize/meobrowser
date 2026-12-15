@@ -48,6 +48,8 @@ FOUNDATION_EXPORT NSNotificationName const BrowserDownloadManagerDidChangeNotifi
 - (void)cancelItem:(BrowserDownloadItem *)item;
 - (void)revealItemInFinder:(BrowserDownloadItem *)item;
 - (void)openItem:(BrowserDownloadItem *)item;
+/// 用默认文件管理器（NSFileViewer / Finder）打开文件所在目录。
+- (void)openContainingDirectoryForItem:(BrowserDownloadItem *)item;
 - (void)removeItem:(BrowserDownloadItem *)item;
 - (void)clearFinishedItems;
 - (void)markAllCompletedAsRead;
