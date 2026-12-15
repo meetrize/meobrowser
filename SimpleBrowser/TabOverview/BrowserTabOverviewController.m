@@ -17,6 +17,7 @@
 @property (nonatomic, strong, readwrite) BrowserTabThumbnailCache *thumbnailCache;
 @property (nonatomic, copy) NSString *filterQuery;
 @property (nonatomic, strong, nullable) NSUUID *focusedTabID;
+@property (nonatomic, assign) BOOL focusedOnNewTabTile;
 @property (nonatomic, strong, nullable) id localKeyMonitor;
 @property (nonatomic, strong) NSArray<BrowserTab *> *displayedTabs;
 @end
@@ -159,6 +160,33 @@
     [self.windowController updateTabOverviewButtonAppearance];
 }
 
+- (BOOL)tab:(BrowserTab *)tab matchesFuzzyQuery:(NSString *)folded {
+    NSString *title = tab.displayTitle.lowercaseString ?: @"";
+    NSString *url = tab.currentOrRestorableURL.absoluteString.lowercaseString ?: @"";
+    NSString *host = tab.currentOrRestorableURL.host.lowercaseString ?: @"";
+    if ([title containsString:folded] || [url containsString:folded] || [host containsString:folded]) {
+        return YES;
+    }
+    // 子序列模糊：按字符顺序命中标题（如「韭公」→「韭研公社」）
+    NSUInteger ti = 0;
+    for (NSUInteger qi = 0; qi < folded.length; qi++) {
+        unichar qc = [folded characterAtIndex:qi];
+        BOOL found = NO;
+        while (ti < title.length) {
+            if ([title characterAtIndex:ti] == qc) {
+                found = YES;
+                ti++;
+                break;
+            }
+            ti++;
+        }
+        if (!found) {
+            return NO;
+        }
+    }
+    return folded.length > 0;
+}
+
 - (NSArray<BrowserTab *> *)filteredTabs {
     NSArray<BrowserTab *> *tabs = self.windowController.tabController.tabs;
     NSString *query = [self.filterQuery stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -168,9 +196,7 @@
     NSMutableArray<BrowserTab *> *out = [NSMutableArray array];
     NSString *folded = query.lowercaseString;
     for (BrowserTab *tab in tabs) {
-        NSString *title = tab.displayTitle.lowercaseString ?: @"";
-        NSString *url = tab.currentOrRestorableURL.absoluteString.lowercaseString ?: @"";
-        if ([title containsString:folded] || [url containsString:folded]) {
+        if ([self tab:tab matchesFuzzyQuery:folded]) {
             [out addObject:tab];
         }
     }
@@ -187,9 +213,29 @@
     BOOL empty = self.displayedTabs.count == 0;
     [self.overviewView setEmptyVisible:empty];
 
+    NSString *query = [self.filterQuery stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    BOOL showNewTile = !empty; // 过滤结果为空时整页空态，不显示「＋」瓦片
+    [self.overviewView setNewTabTileVisible:showNewTile];
+
     NSUUID *selectedID = tc.selectedTab.tabID;
-    if (self.focusedTabID == nil || ![self tabWithID:self.focusedTabID]) {
-        self.focusedTabID = selectedID ?: self.displayedTabs.firstObject.tabID;
+    BOOL focusStillVisible = NO;
+    if (self.focusedOnNewTabTile && showNewTile) {
+        focusStillVisible = YES;
+    } else if (self.focusedTabID) {
+        for (BrowserTab *tab in self.displayedTabs) {
+            if ([tab.tabID isEqual:self.focusedTabID]) {
+                focusStillVisible = YES;
+                break;
+            }
+        }
+    }
+    if (!focusStillVisible) {
+        self.focusedOnNewTabTile = NO;
+        self.focusedTabID = self.displayedTabs.firstObject.tabID ?: selectedID;
+        // 搜索后唯一结果：直接落焦到它，便于回车打开
+        if (query.length > 0 && self.displayedTabs.count == 1) {
+            self.focusedTabID = self.displayedTabs.firstObject.tabID;
+        }
     }
 
     NSMutableArray<BrowserTabOverviewCardView *> *cards = [NSMutableArray array];
@@ -201,7 +247,7 @@
         card.hibernated = tab.isHibernated;
         card.newTabPage = tab.isNewTabPage;
         card.cardSelected = [tab.tabID isEqual:selectedID];
-        card.cardFocused = [tab.tabID isEqual:self.focusedTabID];
+        card.cardFocused = !self.focusedOnNewTabTile && [tab.tabID isEqual:self.focusedTabID];
 
         NSImage *thumb = [self.thumbnailCache imageForTabID:tab.tabID];
         [card configureWithTitle:tab.displayTitle
@@ -221,6 +267,7 @@
         [cards addObject:card];
     }
     [self.overviewView setCardViews:cards];
+    self.overviewView.newTabTileFocused = self.focusedOnNewTabTile;
     [self scrollFocusedCardIntoViewIfNeeded];
 }
 
@@ -354,11 +401,17 @@
     }
 }
 
-- (BOOL)handleKeyEvent:(NSEvent *)event {
-    // 搜索框编辑中：Esc 退出；其它可打印字符留给输入。
+- (BOOL)isSearchFieldFirstResponder {
     NSResponder *first = self.windowController.window.firstResponder;
-    BOOL inSearch = [first isKindOfClass:[NSTextView class]]
-        && [(NSTextView *)first delegate] == (id)self.overviewView.searchField;
+    if ([first isKindOfClass:[NSTextView class]]
+        && [(NSTextView *)first delegate] == (id)self.overviewView.searchField) {
+        return YES;
+    }
+    return first == self.overviewView.searchField;
+}
+
+- (BOOL)handleKeyEvent:(NSEvent *)event {
+    BOOL inSearch = [self isSearchFieldFirstResponder];
 
     unsigned short keyCode = event.keyCode;
     NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
@@ -368,6 +421,7 @@
         return YES;
     }
 
+    // 搜索框内：方向键 / 回车由 doCommandBySelector 处理；其余留给输入。
     if (inSearch) {
         return NO;
     }
@@ -375,23 +429,21 @@
     // ⌘W 关闭焦点卡
     if ((mods & NSEventModifierFlagCommand) && !(mods & NSEventModifierFlagShift)
         && [event.charactersIgnoringModifiers isEqualToString:@"w"]) {
-        if (self.focusedTabID) {
+        if (!self.focusedOnNewTabTile && self.focusedTabID) {
             [self closeTabID:self.focusedTabID];
         }
         return YES;
     }
 
     if (keyCode == 51 || keyCode == 117) { // Delete / Forward Delete
-        if (self.focusedTabID) {
+        if (!self.focusedOnNewTabTile && self.focusedTabID) {
             [self closeTabID:self.focusedTabID];
         }
         return YES;
     }
 
     if (keyCode == 36 || keyCode == 76) { // Return / Enter
-        if (self.focusedTabID) {
-            [self selectAndDismissTabID:self.focusedTabID];
-        }
+        [self activateFocusedItem];
         return YES;
     }
 
@@ -418,56 +470,91 @@
     return NO;
 }
 
-- (void)moveFocusWithKeyCode:(unsigned short)keyCode {
-    NSArray<BrowserTab *> *tabs = self.displayedTabs;
-    if (tabs.count == 0) {
+- (void)activateFocusedItem {
+    if (self.focusedOnNewTabTile) {
+        [self tabOverviewViewDidRequestNewTab:self.overviewView];
         return;
     }
-    NSInteger index = NSNotFound;
-    for (NSUInteger i = 0; i < tabs.count; i++) {
-        if ([tabs[i].tabID isEqual:self.focusedTabID]) {
-            index = (NSInteger)i;
-            break;
+    if (self.focusedTabID) {
+        [self selectAndDismissTabID:self.focusedTabID];
+    }
+}
+
+/// 可聚焦项：过滤后的标签 +（可见时）末尾「＋」瓦片。
+- (NSInteger)focusableItemCount {
+    NSInteger n = (NSInteger)self.displayedTabs.count;
+    if (!self.overviewView.scrollView.hidden) {
+        n += 1; // new tab tile
+    }
+    return n;
+}
+
+- (NSInteger)currentFocusIndex {
+    if (self.focusedOnNewTabTile) {
+        return (NSInteger)self.displayedTabs.count;
+    }
+    for (NSUInteger i = 0; i < self.displayedTabs.count; i++) {
+        if ([self.displayedTabs[i].tabID isEqual:self.focusedTabID]) {
+            return (NSInteger)i;
         }
     }
+    return self.displayedTabs.count > 0 ? 0 : NSNotFound;
+}
+
+- (void)setFocusIndex:(NSInteger)index {
+    NSInteger count = [self focusableItemCount];
+    if (count <= 0 || index == NSNotFound) {
+        return;
+    }
+    index = MAX(0, MIN(count - 1, index));
+    if (index >= (NSInteger)self.displayedTabs.count) {
+        self.focusedOnNewTabTile = YES;
+        self.focusedTabID = nil;
+    } else {
+        self.focusedOnNewTabTile = NO;
+        self.focusedTabID = self.displayedTabs[(NSUInteger)index].tabID;
+    }
+    [self applyFocusChrome];
+    [self scrollFocusedCardIntoViewIfNeeded];
+}
+
+- (void)moveFocusWithKeyCode:(unsigned short)keyCode {
+    NSInteger count = [self focusableItemCount];
+    if (count <= 0) {
+        return;
+    }
+    NSInteger index = [self currentFocusIndex];
     if (index == NSNotFound) {
         index = 0;
     }
 
-    CGFloat width = NSWidth(self.overviewView.bounds);
-    NSUInteger columns = 2;
-    if (width >= 1600) {
-        columns = 5;
-    } else if (width >= 1100) {
-        columns = 4;
-    } else if (width >= 720) {
-        columns = 3;
-    }
-
+    NSUInteger columns = MAX((NSUInteger)1, self.overviewView.currentColumnCount);
     NSInteger next = index;
     if (keyCode == 123) { // left
         next = MAX(0, index - 1);
     } else if (keyCode == 124) { // right
-        next = MIN((NSInteger)tabs.count - 1, index + 1);
+        next = MIN(count - 1, index + 1);
     } else if (keyCode == 126) { // up
         next = MAX(0, index - (NSInteger)columns);
     } else if (keyCode == 125) { // down
-        next = MIN((NSInteger)tabs.count - 1, index + (NSInteger)columns);
+        next = MIN(count - 1, index + (NSInteger)columns);
     }
-    self.focusedTabID = tabs[(NSUInteger)next].tabID;
-    [self applyFocusChrome];
-    [self scrollFocusedCardIntoViewIfNeeded];
+    [self setFocusIndex:next];
 }
 
 - (void)applyFocusChrome {
     NSUUID *selectedID = self.windowController.tabController.selectedTab.tabID;
     for (BrowserTabOverviewCardView *card in self.overviewView.cardViews) {
         card.cardSelected = [card.tabID isEqual:selectedID];
-        card.cardFocused = [card.tabID isEqual:self.focusedTabID];
+        card.cardFocused = !self.focusedOnNewTabTile && [card.tabID isEqual:self.focusedTabID];
     }
+    self.overviewView.newTabTileFocused = self.focusedOnNewTabTile;
 }
 
 - (void)scrollFocusedCardIntoViewIfNeeded {
+    if (self.focusedOnNewTabTile) {
+        return;
+    }
     for (BrowserTabOverviewCardView *card in self.overviewView.cardViews) {
         if ([card.tabID isEqual:self.focusedTabID]) {
             [card scrollRectToVisible:card.bounds];
@@ -596,6 +683,7 @@
 - (void)tabOverviewViewDidRequestNewTab:(id)sender {
     (void)sender;
     [self.windowController.tabController addNewTab];
+    self.focusedOnNewTabTile = NO;
     self.focusedTabID = self.windowController.tabController.selectedTab.tabID;
     [self reloadFromTabController];
 }
@@ -603,7 +691,71 @@
 - (void)tabOverviewView:(id)sender searchQueryDidChange:(NSString *)query {
     (void)sender;
     self.filterQuery = query ?: @"";
+    // 过滤变化时重置焦点：落到首个匹配（唯一结果时回车即可打开）
+    self.focusedOnNewTabTile = NO;
+    self.focusedTabID = nil;
     [self reloadFromTabController];
+}
+
+- (BOOL)tabOverviewView:(id)sender handleSearchCommand:(SEL)command {
+    (void)sender;
+    if (command == @selector(cancelOperation:)) {
+        [self hideOverview];
+        return YES;
+    }
+    if (command == @selector(insertNewline:)) {
+        NSInteger count = (NSInteger)self.displayedTabs.count;
+        if (count == 0) {
+            return YES;
+        }
+        if (count == 1) {
+            self.focusedOnNewTabTile = NO;
+            self.focusedTabID = self.displayedTabs.firstObject.tabID;
+            [self selectAndDismissTabID:self.focusedTabID];
+            return YES;
+        }
+        // 多个结果：打开当前焦点（默认第一个）
+        [self activateFocusedItem];
+        return YES;
+    }
+    unsigned short keyCode = 0;
+    if (command == @selector(moveLeft:) || command == @selector(moveBackward:)) {
+        keyCode = 123;
+    } else if (command == @selector(moveRight:) || command == @selector(moveForward:)) {
+        keyCode = 124;
+    } else if (command == @selector(moveUp:)) {
+        keyCode = 126;
+    } else if (command == @selector(moveDown:)) {
+        keyCode = 125;
+    }
+    if (keyCode != 0) {
+        // 搜索中方向键只在匹配的标签间导航（不含「＋」瓦片更直观）
+        NSInteger tabCount = (NSInteger)self.displayedTabs.count;
+        if (tabCount == 0) {
+            return YES;
+        }
+        NSInteger index = [self currentFocusIndex];
+        if (index == NSNotFound || index >= tabCount) {
+            index = 0;
+        }
+        NSUInteger columns = MAX((NSUInteger)1, self.overviewView.currentColumnCount);
+        NSInteger next = index;
+        if (keyCode == 123) {
+            next = MAX(0, index - 1);
+        } else if (keyCode == 124) {
+            next = MIN(tabCount - 1, index + 1);
+        } else if (keyCode == 126) {
+            next = MAX(0, index - (NSInteger)columns);
+        } else if (keyCode == 125) {
+            next = MIN(tabCount - 1, index + (NSInteger)columns);
+        }
+        self.focusedOnNewTabTile = NO;
+        self.focusedTabID = self.displayedTabs[(NSUInteger)next].tabID;
+        [self applyFocusChrome];
+        [self scrollFocusedCardIntoViewIfNeeded];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)tabOverviewViewDidClickBackground:(id)sender {

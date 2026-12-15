@@ -5,18 +5,19 @@
 
 CGFloat BrowserTabOverviewCardHeightForWidth(CGFloat width);
 
-static const CGFloat kCardCornerRadius = 9.0;
+static const CGFloat kCardCornerRadius = 10.0;
 static const CGFloat kPreviewAspect = 10.0 / 16.0; // height / width for 16:10
-static const CGFloat kFooterHeight = 36.0;
+static const CGFloat kHeaderHeight = 32.0;
+static const CGFloat kHoverScale = 1.06;
 
 @interface BrowserTabOverviewCardView ()
+@property (nonatomic, strong) NSView *header;
 @property (nonatomic, strong) NSView *previewContainer;
 @property (nonatomic, strong) NSImageView *thumbnailView;
 @property (nonatomic, strong) NSImageView *placeholderIconView;
 @property (nonatomic, strong) NSTextField *placeholderLetterLabel;
 @property (nonatomic, strong) NSTextField *hibernatedBadge;
 @property (nonatomic, strong) NSImageView *pinBadge;
-@property (nonatomic, strong) NSView *footer;
 @property (nonatomic, strong) NSImageView *faviconView;
 @property (nonatomic, strong) NSTextField *titleLabel;
 @property (nonatomic, strong) NSButton *closeButton;
@@ -34,10 +35,41 @@ static const CGFloat kFooterHeight = 36.0;
         self.layer.cornerRadius = kCardCornerRadius;
         self.layer.masksToBounds = NO;
 
+        // 顶栏：✕ · favicon · 标题（对齐截图）
+        _header = [[NSView alloc] initWithFrame:NSZeroRect];
+        _header.wantsLayer = YES;
+        _header.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+        _header.layer.cornerRadius = kCardCornerRadius;
+        _header.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_header];
+
+        _closeButton = [NSButton buttonWithTitle:@"✕" target:self action:@selector(closeClicked:)];
+        _closeButton.bezelStyle = NSBezelStyleInline;
+        _closeButton.bordered = NO;
+        _closeButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+        _closeButton.toolTip = @"关闭标签页";
+        _closeButton.translatesAutoresizingMaskIntoConstraints = NO;
+        if (@available(macOS 10.14, *)) {
+            _closeButton.contentTintColor = [NSColor secondaryLabelColor];
+        }
+        [_header addSubview:_closeButton];
+
+        _faviconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+        _faviconView.imageScaling = NSImageScaleProportionallyDown;
+        _faviconView.translatesAutoresizingMaskIntoConstraints = NO;
+        [_header addSubview:_faviconView];
+
+        _titleLabel = [NSTextField labelWithString:@""];
+        _titleLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        _titleLabel.textColor = [NSColor labelColor];
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        [_header addSubview:_titleLabel];
+
         _previewContainer = [[NSView alloc] initWithFrame:NSZeroRect];
         _previewContainer.wantsLayer = YES;
         _previewContainer.layer.cornerRadius = kCardCornerRadius;
-        _previewContainer.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+        _previewContainer.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
         _previewContainer.layer.masksToBounds = YES;
         _previewContainer.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_previewContainer];
@@ -88,44 +120,30 @@ static const CGFloat kFooterHeight = 36.0;
         _pinBadge.hidden = YES;
         [_previewContainer addSubview:_pinBadge];
 
-        _footer = [[NSView alloc] initWithFrame:NSZeroRect];
-        _footer.translatesAutoresizingMaskIntoConstraints = NO;
-        [self addSubview:_footer];
-
-        _faviconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-        _faviconView.imageScaling = NSImageScaleProportionallyDown;
-        _faviconView.translatesAutoresizingMaskIntoConstraints = NO;
-        [_footer addSubview:_faviconView];
-
-        _titleLabel = [NSTextField labelWithString:@""];
-        _titleLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-        _titleLabel.textColor = [NSColor labelColor];
-        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        [_footer addSubview:_titleLabel];
-
-        _closeButton = [NSButton buttonWithTitle:@"✕" target:self action:@selector(closeClicked:)];
-        _closeButton.bezelStyle = NSBezelStyleInline;
-        _closeButton.bordered = NO;
-        _closeButton.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
-        _closeButton.toolTip = @"关闭标签页";
-        _closeButton.translatesAutoresizingMaskIntoConstraints = NO;
-        _closeButton.hidden = YES;
-        if (@available(macOS 10.14, *)) {
-            _closeButton.contentTintColor = [NSColor secondaryLabelColor];
-        }
-        [_footer addSubview:_closeButton];
-
         [NSLayoutConstraint activateConstraints:@[
-            [_previewContainer.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [_header.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [_header.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [_header.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [_header.heightAnchor constraintEqualToConstant:kHeaderHeight],
+
+            [_previewContainer.topAnchor constraintEqualToAnchor:_header.bottomAnchor],
             [_previewContainer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
             [_previewContainer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [_previewContainer.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
 
-            [_footer.topAnchor constraintEqualToAnchor:_previewContainer.bottomAnchor],
-            [_footer.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [_footer.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-            [_footer.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-            [_footer.heightAnchor constraintEqualToConstant:kFooterHeight],
+            [_closeButton.leadingAnchor constraintEqualToAnchor:_header.leadingAnchor constant:4],
+            [_closeButton.centerYAnchor constraintEqualToAnchor:_header.centerYAnchor],
+            [_closeButton.widthAnchor constraintEqualToConstant:22],
+            [_closeButton.heightAnchor constraintEqualToConstant:22],
+
+            [_faviconView.leadingAnchor constraintEqualToAnchor:_closeButton.trailingAnchor constant:2],
+            [_faviconView.centerYAnchor constraintEqualToAnchor:_header.centerYAnchor],
+            [_faviconView.widthAnchor constraintEqualToConstant:14],
+            [_faviconView.heightAnchor constraintEqualToConstant:14],
+
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_faviconView.trailingAnchor constant:6],
+            [_titleLabel.trailingAnchor constraintEqualToAnchor:_header.trailingAnchor constant:-10],
+            [_titleLabel.centerYAnchor constraintEqualToAnchor:_header.centerYAnchor],
 
             [_thumbnailView.topAnchor constraintEqualToAnchor:_previewContainer.topAnchor],
             [_thumbnailView.leadingAnchor constraintEqualToAnchor:_previewContainer.leadingAnchor],
@@ -147,20 +165,6 @@ static const CGFloat kFooterHeight = 36.0;
             [_pinBadge.topAnchor constraintEqualToAnchor:_previewContainer.topAnchor constant:8],
             [_pinBadge.widthAnchor constraintEqualToConstant:18],
             [_pinBadge.heightAnchor constraintEqualToConstant:18],
-
-            [_faviconView.leadingAnchor constraintEqualToAnchor:_footer.leadingAnchor constant:10],
-            [_faviconView.centerYAnchor constraintEqualToAnchor:_footer.centerYAnchor],
-            [_faviconView.widthAnchor constraintEqualToConstant:14],
-            [_faviconView.heightAnchor constraintEqualToConstant:14],
-
-            [_closeButton.trailingAnchor constraintEqualToAnchor:_footer.trailingAnchor constant:-4],
-            [_closeButton.centerYAnchor constraintEqualToAnchor:_footer.centerYAnchor],
-            [_closeButton.widthAnchor constraintEqualToConstant:22],
-            [_closeButton.heightAnchor constraintEqualToConstant:22],
-
-            [_titleLabel.leadingAnchor constraintEqualToAnchor:_faviconView.trailingAnchor constant:6],
-            [_titleLabel.trailingAnchor constraintEqualToAnchor:_closeButton.leadingAnchor constant:-4],
-            [_titleLabel.centerYAnchor constraintEqualToAnchor:_footer.centerYAnchor],
         ]];
 
         [self applyChromeColors];
@@ -194,6 +198,7 @@ static const CGFloat kFooterHeight = 36.0;
         ? [NSColor colorWithCalibratedWhite:0.22 alpha:1.0]
         : BrowserTabActiveFillColor();
     self.layer.backgroundColor = cardFill.CGColor;
+    self.header.layer.backgroundColor = cardFill.CGColor;
     self.previewContainer.layer.backgroundColor = dark
         ? [NSColor colorWithCalibratedWhite:0.16 alpha:1.0].CGColor
         : [NSColor colorWithCalibratedWhite:0.94 alpha:1.0].CGColor;
@@ -216,16 +221,22 @@ static const CGFloat kFooterHeight = 36.0;
 }
 
 - (void)updateSelectionChrome {
-    if (self.cardSelected || self.cardFocused) {
-        self.layer.borderWidth = 2.0;
-        self.layer.borderColor = [NSColor controlAccentColor].CGColor;
-        self.layer.shadowOpacity = self.cardSelected ? 0.25 : 0.12;
-        self.layer.shadowRadius = 6.0;
-        self.layer.shadowOffset = CGSizeMake(0, -1);
+    BOOL emphasize = self.cardSelected || self.cardFocused || self.hovering;
+    if (emphasize) {
+        self.layer.borderWidth = (self.cardSelected || self.cardFocused) ? 2.0 : 1.0;
+        self.layer.borderColor = (self.cardSelected || self.cardFocused)
+            ? [NSColor controlAccentColor].CGColor
+            : [NSColor separatorColor].CGColor;
+        self.layer.shadowOpacity = self.cardSelected ? 0.28 : (self.hovering ? 0.22 : 0.12);
+        self.layer.shadowRadius = self.hovering ? 10.0 : 6.0;
+        self.layer.shadowOffset = CGSizeMake(0, -2);
         self.layer.shadowColor = [NSColor blackColor].CGColor;
     } else {
         self.layer.borderWidth = 0.0;
-        self.layer.shadowOpacity = 0.0;
+        self.layer.shadowOpacity = 0.08;
+        self.layer.shadowRadius = 4.0;
+        self.layer.shadowOffset = CGSizeMake(0, -1);
+        self.layer.shadowColor = [NSColor blackColor].CGColor;
     }
 }
 
@@ -253,21 +264,46 @@ static const CGFloat kFooterHeight = 36.0;
     [self addTrackingArea:self.hoverTracking];
 }
 
+- (BOOL)shouldReduceMotion {
+    if (@available(macOS 10.9, *)) {
+        return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    }
+    return NO;
+}
+
+- (void)applyHoverScale:(BOOL)enlarged {
+    if ([self shouldReduceMotion]) {
+        self.layer.transform = CATransform3DIdentity;
+        return;
+    }
+    CATransform3D target = enlarged
+        ? CATransform3DMakeScale(kHoverScale, kHoverScale, 1.0)
+        : CATransform3DIdentity;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0.14;
+        context.allowsImplicitAnimation = YES;
+        self.layer.transform = target;
+    } completionHandler:nil];
+}
+
 - (void)mouseEntered:(NSEvent *)event {
     (void)event;
     self.hovering = YES;
-    self.closeButton.hidden = NO;
+    [self.superview addSubview:self positioned:NSWindowAbove relativeTo:nil];
+    [self applyHoverScale:YES];
+    [self updateSelectionChrome];
 }
 
 - (void)mouseExited:(NSEvent *)event {
     (void)event;
     self.hovering = NO;
-    self.closeButton.hidden = YES;
+    [self applyHoverScale:NO];
+    [self updateSelectionChrome];
 }
 
 - (void)mouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if (NSPointInRect(p, self.closeButton.frame) && !self.closeButton.hidden) {
+    if (NSPointInRect(p, [self.closeButton convertRect:self.closeButton.bounds toView:self])) {
         return;
     }
     if (self.onSelect) {
@@ -382,5 +418,5 @@ static const CGFloat kFooterHeight = 36.0;
 @end
 
 CGFloat BrowserTabOverviewCardHeightForWidth(CGFloat width) {
-    return width * kPreviewAspect + kFooterHeight;
+    return width * kPreviewAspect + kHeaderHeight;
 }
