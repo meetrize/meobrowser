@@ -336,8 +336,31 @@ static const NSUInteger kMaxEntries = 2000;
         }
         [out addObject:e];
     }
+    if (out.count <= 1) {
+        return out;
+    }
+    if (prefs.listSortByDuration) {
+        BOOL asc = prefs.listDurationAscending;
+        [out sortUsingComparator:^NSComparisonResult(BrowserNetworkEntry *a, BrowserNetworkEntry *b) {
+            NSTimeInterval da = a.durationMs;
+            NSTimeInterval db = b.durationMs;
+            // 未知耗时沉底（正序）或沉顶（倒序时仍靠后，便于先看有数据的慢请求）
+            BOOL aUnknown = (da <= 0);
+            BOOL bUnknown = (db <= 0);
+            if (aUnknown != bUnknown) {
+                return aUnknown ? NSOrderedDescending : NSOrderedAscending;
+            }
+            if (da < db) return asc ? NSOrderedAscending : NSOrderedDescending;
+            if (da > db) return asc ? NSOrderedDescending : NSOrderedAscending;
+            // 同耗时：较新在前
+            if (a.startTime < b.startTime) return NSOrderedDescending;
+            if (a.startTime > b.startTime) return NSOrderedAscending;
+            return NSOrderedSame;
+        }];
+        return out;
+    }
     // 存储仍按追加顺序（旧→新）；展示默认倒序，最新在上。
-    if (prefs.listNewestFirst && out.count > 1) {
+    if (prefs.listNewestFirst) {
         return [[out reverseObjectEnumerator] allObjects];
     }
     return out;

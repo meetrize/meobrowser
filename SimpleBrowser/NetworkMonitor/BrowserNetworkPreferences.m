@@ -12,6 +12,8 @@ static NSString * const kWidthKey = @"MeoBrowserNetworkSidebarWidth";
 static NSString * const kFrameKey = @"MeoBrowserNetworkWindowFrame";
 static NSString * const kListCompactKey = @"MeoBrowserNetworkListCompactMode";
 static NSString * const kListNewestFirstKey = @"MeoBrowserNetworkListNewestFirst";
+static NSString * const kListSortByDurationKey = @"MeoBrowserNetworkListSortByDuration";
+static NSString * const kListDurationAscendingKey = @"MeoBrowserNetworkListDurationAscending";
 static NSString * const kListPaneWidthKey = @"MeoBrowserNetworkListPaneWidth";
 static NSString * const kListPaneHeightKey = @"MeoBrowserNetworkListPaneHeight";
 static NSString * const kURLExcludeKey = @"MeoBrowserNetworkURLExcludePatterns";
@@ -47,6 +49,8 @@ static NSString * const kURLExcludeKey = @"MeoBrowserNetworkURLExcludePatterns";
         _listCompactMode = (compact == nil) ? YES : [d boolForKey:kListCompactKey];
         id newestFirst = [d objectForKey:kListNewestFirstKey];
         _listNewestFirst = (newestFirst == nil) ? YES : [d boolForKey:kListNewestFirstKey];
+        _listSortByDuration = [d boolForKey:kListSortByDurationKey];
+        _listDurationAscending = [d boolForKey:kListDurationAscendingKey];
         double lw = [d doubleForKey:kListPaneWidthKey];
         _listPaneWidth = (lw >= 140) ? lw : 200.0;
         double lh = [d doubleForKey:kListPaneHeightKey];
@@ -130,6 +134,20 @@ static NSString * const kURLExcludeKey = @"MeoBrowserNetworkURLExcludePatterns";
     if (_listNewestFirst == listNewestFirst) return;
     _listNewestFirst = listNewestFirst;
     [NSUserDefaults.standardUserDefaults setBool:listNewestFirst forKey:kListNewestFirstKey];
+    [self notify];
+}
+
+- (void)setListSortByDuration:(BOOL)listSortByDuration {
+    if (_listSortByDuration == listSortByDuration) return;
+    _listSortByDuration = listSortByDuration;
+    [NSUserDefaults.standardUserDefaults setBool:listSortByDuration forKey:kListSortByDurationKey];
+    [self notify];
+}
+
+- (void)setListDurationAscending:(BOOL)listDurationAscending {
+    if (_listDurationAscending == listDurationAscending) return;
+    _listDurationAscending = listDurationAscending;
+    [NSUserDefaults.standardUserDefaults setBool:listDurationAscending forKey:kListDurationAscendingKey];
     [self notify];
 }
 

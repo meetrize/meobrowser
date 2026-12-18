@@ -124,6 +124,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 @property (nonatomic, strong) NSStackView *listFilterRow;
 @property (nonatomic, strong) NSButton *detailModeCheckbox; // 勾选=详细；默认未勾选=精简
 @property (nonatomic, strong) NSButton *sortOrderButton; // 时间倒序（最新在上）切换
+@property (nonatomic, assign) BOOL suppressSortDescriptorSync;
 @property (nonatomic, strong) NSView *filterFieldHost;
 @property (nonatomic, strong) SBTextField *filterField;
 @property (nonatomic, strong) NSButton *filterClearButton;
@@ -229,6 +230,7 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
             [strongSelf applyListDensityFromPreferences];
             [strongSelf syncExcludeButtonState];
             [strongSelf syncSortOrderButtonState];
+            [strongSelf syncTableHeaderSortIndicators];
             [strongSelf reloadExcludePopoverIfNeeded];
             [strongSelf reloadListPreservingSelection];
             [strongSelf refreshDetail];
@@ -542,17 +544,47 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                              forOrientation:NSLayoutConstraintOrientationVertical];
 
     self.tableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
-    self.tableView.headerView = nil;
     self.tableView.rowHeight = [BrowserNetworkPreferences sharedPreferences].listCompactMode ? 22.0 : 38.0;
     self.tableView.usesAlternatingRowBackgroundColors = YES;
+    self.tableView.allowsColumnReordering = NO;
+    self.tableView.allowsColumnResizing = YES;
     self.tableView.delegate = self;
     self.tableView.dataSource = self;
     if (@available(macOS 11.0, *)) {
         self.tableView.style = NSTableViewStylePlain;
     }
-    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"main"];
-    col.width = 280;
-    [self.tableView addTableColumn:col];
+
+    NSTableColumn *nameCol = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    nameCol.title = @"名称";
+    nameCol.minWidth = 80;
+    nameCol.width = 160;
+    nameCol.resizingMask = NSTableColumnAutoresizingMask;
+    nameCol.sortDescriptorPrototype =
+        [NSSortDescriptor sortDescriptorWithKey:@"startTime" ascending:NO];
+
+    NSTableColumn *durationCol = [[NSTableColumn alloc] initWithIdentifier:@"duration"];
+    durationCol.title = @"耗时";
+    durationCol.minWidth = 48;
+    durationCol.width = 58;
+    durationCol.maxWidth = 88;
+    durationCol.resizingMask = NSTableColumnUserResizingMask;
+    durationCol.sortDescriptorPrototype =
+        [NSSortDescriptor sortDescriptorWithKey:@"durationMs" ascending:NO];
+
+    NSTableColumn *timeCol = [[NSTableColumn alloc] initWithIdentifier:@"time"];
+    timeCol.title = @"时间";
+    timeCol.minWidth = 52;
+    timeCol.width = 60;
+    timeCol.maxWidth = 80;
+    timeCol.resizingMask = NSTableColumnUserResizingMask;
+    timeCol.sortDescriptorPrototype =
+        [NSSortDescriptor sortDescriptorWithKey:@"startTime" ascending:NO];
+
+    [self.tableView addTableColumn:nameCol];
+    [self.tableView addTableColumn:durationCol];
+    [self.tableView addTableColumn:timeCol];
+    [self syncTableHeaderSortIndicators];
+
     NSMenu *listMenu = [[NSMenu alloc] initWithTitle:@"资源"];
     listMenu.delegate = self;
     self.tableView.menu = listMenu;
@@ -1683,7 +1715,21 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 }
 
 - (void)syncSortOrderButtonState {
-    BOOL newestFirst = [BrowserNetworkPreferences sharedPreferences].listNewestFirst;
+    BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
+    if (prefs.listSortByDuration) {
+        BOOL asc = prefs.listDurationAscending;
+        self.sortOrderButton.toolTip = asc
+            ? @"按耗时正序（短→长）· 点击改回按时间"
+            : @"按耗时倒序（长→短）· 点击改回按时间";
+        self.sortOrderButton.image =
+            [self compactSymbolImage:asc ? @"arrow.up" : @"arrow.down"
+           accessibilityDescription:asc ? @"短到长" : @"长到短"];
+        if (@available(macOS 10.14, *)) {
+            self.sortOrderButton.contentTintColor = [NSColor controlAccentColor];
+        }
+        return;
+    }
+    BOOL newestFirst = prefs.listNewestFirst;
     if (newestFirst) {
         self.sortOrderButton.toolTip = @"按时间倒序（最新在上）· 点击改为最早在上";
         self.sortOrderButton.image =
@@ -1699,11 +1745,53 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
     }
 }
 
+- (void)syncTableHeaderSortIndicators {
+    if (!self.tableView) return;
+    BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
+    NSSortDescriptor *desc = nil;
+    if (prefs.listSortByDuration) {
+        desc = [NSSortDescriptor sortDescriptorWithKey:@"durationMs"
+                                             ascending:prefs.listDurationAscending];
+    } else {
+        desc = [NSSortDescriptor sortDescriptorWithKey:@"startTime"
+                                             ascending:!prefs.listNewestFirst];
+    }
+    self.suppressSortDescriptorSync = YES;
+    self.tableView.sortDescriptors = desc ? @[ desc ] : @[];
+    self.suppressSortDescriptorSync = NO;
+}
+
+- (void)tableView:(NSTableView *)tableView sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *)oldDescriptors {
+    (void)oldDescriptors;
+    if (tableView != self.tableView || self.suppressSortDescriptorSync) return;
+    NSSortDescriptor *desc = tableView.sortDescriptors.firstObject;
+    if (!desc) return;
+    BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
+    if ([desc.key isEqualToString:@"durationMs"]) {
+        // 再次点击同一列时 AppKit 会翻转 ascending
+        prefs.listSortByDuration = YES;
+        prefs.listDurationAscending = desc.ascending;
+    } else {
+        // 名称 / 时间列：按墙钟时间排序
+        prefs.listSortByDuration = NO;
+        prefs.listNewestFirst = !desc.ascending;
+    }
+    [self syncSortOrderButtonState];
+    [self syncTableHeaderSortIndicators];
+    [self reloadListPreservingSelection];
+}
+
 - (void)sortOrderClicked:(id)sender {
     (void)sender;
     BrowserNetworkPreferences *prefs = [BrowserNetworkPreferences sharedPreferences];
-    prefs.listNewestFirst = !prefs.listNewestFirst;
+    if (prefs.listSortByDuration) {
+        // 工具栏按钮：从耗时排序切回时间排序
+        prefs.listSortByDuration = NO;
+    } else {
+        prefs.listNewestFirst = !prefs.listNewestFirst;
+    }
     [self syncSortOrderButtonState];
+    [self syncTableHeaderSortIndicators];
     [self reloadListPreservingSelection];
 }
 
@@ -2233,29 +2321,58 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
         return cell;
     }
 
+    if (row < 0 || row >= (NSInteger)self.displayedEntries.count) return nil;
+    BrowserNetworkEntry *e = self.displayedEntries[row];
+    NSString *colID = tableColumn.identifier ?: @"name";
     BOOL compact = [BrowserNetworkPreferences sharedPreferences].listCompactMode;
-    // bump 版本号以免旧 cell 布局残留
-    NSString *cid = compact ? @"netRowCompact.v4" : @"netRowDetail.v4";
+
+    if ([colID isEqualToString:@"duration"] || [colID isEqualToString:@"time"]) {
+        NSString *cid = [colID isEqualToString:@"duration"] ? @"netColDuration.v1" : @"netColTime.v1";
+        NSTableCellView *cell = [tableView makeViewWithIdentifier:cid owner:self];
+        if (!cell) {
+            cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+            cell.identifier = cid;
+            NSTextField *label = [NSTextField labelWithString:@""];
+            label.translatesAutoresizingMaskIntoConstraints = NO;
+            label.editable = NO;
+            label.bezeled = NO;
+            label.drawsBackground = NO;
+            label.alignment = NSTextAlignmentRight;
+            label.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
+            label.tag = 1;
+            [cell addSubview:label];
+            cell.textField = label;
+            [NSLayoutConstraint activateConstraints:@[
+                [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:2],
+                [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            ]];
+        }
+        NSTextField *label = [cell viewWithTag:1] ?: cell.textField;
+        if ([colID isEqualToString:@"duration"]) {
+            NSString *dur = e.displayDuration ?: @"—";
+            label.stringValue = dur;
+            label.toolTip = (e.durationMs > 0)
+                ? [NSString stringWithFormat:@"耗时 %@", dur]
+                : @"耗时未知";
+            label.textColor = (e.durationMs > 0)
+                ? [NSColor secondaryLabelColor]
+                : [NSColor tertiaryLabelColor];
+        } else {
+            NSString *hm = e.clockTimeHM ?: @"";
+            label.stringValue = hm;
+            label.toolTip = hm.length ? [NSString stringWithFormat:@"请求时间 %@", hm] : nil;
+            label.textColor = [NSColor tertiaryLabelColor];
+        }
+        return cell;
+    }
+
+    // 名称列
+    NSString *cid = compact ? @"netRowNameCompact.v1" : @"netRowNameDetail.v1";
     NSTableCellView *cell = [tableView makeViewWithIdentifier:cid owner:self];
     if (!cell) {
         cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
         cell.identifier = cid;
-
-        NSTextField *timeLabel = [NSTextField labelWithString:@""];
-        timeLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        timeLabel.editable = NO;
-        timeLabel.bezeled = NO;
-        timeLabel.drawsBackground = NO;
-        timeLabel.alignment = NSTextAlignmentRight;
-        timeLabel.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
-        timeLabel.textColor = [NSColor tertiaryLabelColor];
-        timeLabel.tag = 4;
-        [timeLabel setContentHuggingPriority:NSLayoutPriorityRequired
-                              forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [timeLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired
-                                            forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [cell addSubview:timeLabel];
-
         if (compact) {
             NSTextField *badge = [NSTextField labelWithString:@"G"];
             badge.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2285,11 +2402,8 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
                 [badge.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
                 [badge.widthAnchor constraintEqualToConstant:16],
                 [badge.heightAnchor constraintEqualToConstant:16],
-                [timeLabel.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
-                [timeLabel.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
-                [timeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:52],
                 [title.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:6],
-                [title.trailingAnchor constraintEqualToAnchor:timeLabel.leadingAnchor constant:-6],
+                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-4],
                 [title.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
             ]];
         } else {
@@ -2311,30 +2425,20 @@ static const NSUInteger kHeavyTextChars = 12 * 1024;
 
             [NSLayoutConstraint activateConstraints:@[
                 [title.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:6],
-                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
+                [title.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-4],
                 [title.topAnchor constraintEqualToAnchor:cell.topAnchor constant:3],
                 [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+                [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
                 [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:0],
-                [timeLabel.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-6],
-                [timeLabel.centerYAnchor constraintEqualToAnchor:sub.centerYAnchor],
-                [timeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:52],
-                [sub.trailingAnchor constraintEqualToAnchor:timeLabel.leadingAnchor constant:-6],
             ]];
         }
     }
-    if (row < 0 || row >= (NSInteger)self.displayedEntries.count) return cell;
-    BrowserNetworkEntry *e = self.displayedEntries[row];
+
     NSTextField *title = [cell viewWithTag:1];
     NSTextField *sub = [cell viewWithTag:2];
     NSTextField *badge = [cell viewWithTag:3];
-    NSTextField *timeLabel = [cell viewWithTag:4];
     NSString *relPath = e.relativePathForList ?: @"—";
     NSString *hm = e.clockTimeHM ?: @"";
-    if (timeLabel) {
-        timeLabel.stringValue = hm;
-        timeLabel.hidden = (hm.length == 0);
-        timeLabel.textColor = [NSColor tertiaryLabelColor];
-    }
     if (compact) {
         if (badge) {
             badge.stringValue = e.methodLetter ?: @"?";

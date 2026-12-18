@@ -19,8 +19,12 @@ FOUNDATION_EXPORT NSNotificationName const BrowserNetworkPreferencesDidChangeNot
 @property (nonatomic, copy) NSString *windowFrameString; // NSStringFromRect
 /// 资源列表精简模式（单行）。默认 YES。
 @property (nonatomic, assign) BOOL listCompactMode;
-/// 资源列表按时间倒序（最新在上）。默认 YES。
+/// 资源列表按时间倒序（最新在上）。默认 YES。按耗时排序时忽略本项。
 @property (nonatomic, assign) BOOL listNewestFirst;
+/// 资源列表按耗时排序（点击表头「耗时」）。默认 NO（按时间）。
+@property (nonatomic, assign) BOOL listSortByDuration;
+/// 按耗时排序时：YES=短→长，NO=长→短。默认 NO。
+@property (nonatomic, assign) BOOL listDurationAscending;
 /// 弹出窗口中左侧资源列表宽度。默认 200；拖分栏后记住。
 @property (nonatomic, assign) CGFloat listPaneWidth;
 /// 侧栏上下分割时列表区高度。默认 160；拖分栏后记住。
