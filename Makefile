@@ -27,6 +27,7 @@ BROWSER_SOURCES := $(BROWSER_SRC_DIR)/main.m \
                    $(BROWSER_SRC_DIR)/BrowsingPreferences.m \
                    $(BROWSER_SRC_DIR)/BrowserDefaultBrowserTipBar.m \
                    $(BROWSER_SRC_DIR)/BrowserKeyboardPreferences.m \
+                   $(BROWSER_SRC_DIR)/BrowserWindowVisibilityHotkeyController.m \
                    $(BROWSER_SRC_DIR)/BrowserLocalFileSupport.m \
                    $(BROWSER_SRC_DIR)/BrowserUserAgent.m \
                    $(BROWSER_SRC_DIR)/BrowserRiskHostPolicy.m \
@@ -348,7 +349,7 @@ endif
 
 BROWSER_CFLAGS := -Wall -Wextra $(BROWSER_OPT) -fobjc-arc $(BROWSER_INJECT_CFLAGS) -DMEO_ENABLE_PRIVATE_INSPECTOR_SHOW=$(MEO_ENABLE_PRIVATE_INSPECTOR_SHOW) -DMEO_ENABLE_PRIVATE_RESOURCE_LOAD=$(MEO_ENABLE_PRIVATE_RESOURCE_LOAD) -I$(BROWSER_SRC_DIR) -I$(BROWSER_SRC_DIR)/Tabs -I$(BROWSER_SRC_DIR)/ChromeActions -I$(BROWSER_SRC_DIR)/AfkMode -I$(BROWSER_SRC_DIR)/PresentationFullscreen -I$(BROWSER_SRC_DIR)/AutoScroll -I$(BROWSER_SRC_DIR)/WindowLayout -I$(BROWSER_SRC_DIR)/SplitView -I$(BROWSER_SRC_DIR)/TransparentMode -I$(BROWSER_SRC_DIR)/NewTab -I$(BROWSER_SRC_DIR)/AddressBar -I$(BROWSER_SRC_DIR)/Downloads -I$(BROWSER_SRC_DIR)/History -I$(BROWSER_SRC_DIR)/PagePack -I$(BROWSER_SRC_DIR)/Scraper -I$(BROWSER_SRC_DIR)/AIBridge -I$(BROWSER_SRC_DIR)/AIAssistant -I$(BROWSER_SRC_DIR)/AIAssistant/PageContext -I$(BROWSER_SRC_DIR)/AIAssistant/Skills -I$(BROWSER_SRC_DIR)/AIAssistant/Tasks -I$(BROWSER_SRC_DIR)/FindInPage -I$(BROWSER_SRC_DIR)/TabOverview -I$(BROWSER_SRC_DIR)/Favicon -I$(BROWSER_SRC_DIR)/LoginAssist -I$(BROWSER_SRC_DIR)/LoginAssist/FormMemo -I$(BROWSER_SRC_DIR)/LoginAssist/AssistSidebar -I$(BROWSER_SRC_DIR)/LoginAssist/Companion -I$(BROWSER_SRC_DIR)/CaptchaAssist -I$(BROWSER_SRC_DIR)/Security -I$(BROWSER_SRC_DIR)/Privacy -I$(BROWSER_SRC_DIR)/Developer -I$(BROWSER_SRC_DIR)/NetworkMonitor -I$(BROWSER_SRC_DIR)/Navigation -I$(BROWSER_SRC_DIR)/Proxy -I$(BROWSER_SRC_DIR)/Feed -I$(BROWSER_SRC_DIR)/SyncCore -I$(BROWSER_SRC_DIR)/ServerSync -I$(BROWSER_SRC_DIR)/Translation -I$(SBKIT_DIR)
 LDFLAGS := -framework Cocoa -framework Foundation
-BROWSER_LDFLAGS := -framework Cocoa -framework Foundation -framework WebKit -framework QuartzCore -framework ImageIO -framework Security -framework AuthenticationServices -framework Network -framework UserNotifications -framework CoreLocation -framework UniformTypeIdentifiers $(BROWSER_INJECT_LDFLAGS)
+BROWSER_LDFLAGS := -framework Cocoa -framework Foundation -framework WebKit -framework QuartzCore -framework ImageIO -framework Security -framework AuthenticationServices -framework Network -framework UserNotifications -framework CoreLocation -framework UniformTypeIdentifiers -framework Carbon $(BROWSER_INJECT_LDFLAGS)
 
 # 增量编译：每个 .m → build/obj/browser/.../*.o
 BROWSER_OBJ_DIR := $(BUILD_DIR)/obj/browser

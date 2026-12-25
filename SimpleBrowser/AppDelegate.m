@@ -30,6 +30,7 @@
 #import "BrowserScraperFeedService.h"
 #import "BrowserProxyController.h"
 #import "BrowserProxyStore.h"
+#import "BrowserWindowVisibilityHotkeyController.h"
 
 @implementation AppDelegate {
     NSMutableArray<BrowserWindowController *> *_browserWindows;
@@ -107,6 +108,7 @@
     }
     [self flushPendingExternalURLs];
     [[BrowserStatusItemController sharedController] install];
+    [[BrowserWindowVisibilityHotkeyController sharedController] install];
     if (AIBridgePreferences.sharedPreferences.autoStartWithBrowser) {
         NSError *err = nil;
         if (![[AIBridgeService sharedService] startServer:&err]) {
@@ -502,6 +504,10 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender;
+    // 快捷键隐藏后 Dock 点击：恢复已有窗口，勿新建。
+    if ([[BrowserWindowVisibilityHotkeyController sharedController] revealHiddenBrowserWindowsIfNeeded]) {
+        return NO;
+    }
     if (!flag) {
         [self createBrowserWindowWithSession:nil];
         return NO;
@@ -522,7 +528,10 @@
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
-    return YES;
+    // macOS 上 orderOut 最后一扇窗也会走到这里；快捷键隐藏时窗口仍在
+    // _browserWindows 中，必须返回 NO，否则会被当成「崩溃式退出」。
+    // 用户真正点关闭时，windowWillClose 会先把控制器移出列表，此处再返回 YES。
+    return _browserWindows.count == 0;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
@@ -541,6 +550,7 @@
         [self persistAllBrowserWindowSessions];
         _isTerminating = YES;
     }
+    [[BrowserWindowVisibilityHotkeyController sharedController] uninstall];
     [[BrowserProxyController sharedController] restoreOnQuitIfNeeded];
     [[BrowserScraperFeedService sharedService] stopServer];
     [[BrowserHistoryStore sharedStore] clearIfConfiguredOnQuit];

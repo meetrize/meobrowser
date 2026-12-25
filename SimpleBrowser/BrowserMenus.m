@@ -1,4 +1,5 @@
 #import "BrowserMenus.h"
+#import "BrowserWindowVisibilityHotkeyController.h"
 
 @implementation BrowserMenus
 
@@ -420,6 +421,22 @@
                 pinItem.target = nil;
                 [windowMenu insertItem:pinItem atIndex:0];
                 [windowMenu insertItem:[NSMenuItem separatorItem] atIndex:1];
+            }
+            BOOL hasVisibilityToggle = NO;
+            for (NSMenuItem *item in windowMenu.itemArray) {
+                if (item.action == @selector(toggleBrowserWindowsVisibility:)) {
+                    hasVisibilityToggle = YES;
+                    break;
+                }
+            }
+            if (!hasVisibilityToggle) {
+                // 插在「窗口置顶」与其分隔线之后：置顶(0) / 分隔(1) / 显隐(2)
+                NSMenuItem *visibilityItem =
+                    [[NSMenuItem alloc] initWithTitle:@"显示/隐藏浏览器窗口"
+                                               action:@selector(toggleBrowserWindowsVisibility:)
+                                        keyEquivalent:@""];
+                visibilityItem.target = [BrowserWindowVisibilityHotkeyController sharedController];
+                [windowMenu insertItem:visibilityItem atIndex:2];
             }
         }
     });

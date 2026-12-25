@@ -1,6 +1,7 @@
 #import "BrowserSettingsWindowController.h"
 #import "BrowsingPreferences.h"
 #import "BrowserKeyboardPreferences.h"
+#import "BrowserWindowVisibilityHotkeyController.h"
 #import "BrowserUserAgent.h"
 #import "BrowserLocationPreferences.h"
 #import "BrowserLocationService.h"
@@ -88,9 +89,14 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 @property (nonatomic, strong) NSButton *reloadShortcutEnabledCheckbox;
 @property (nonatomic, strong) NSButton *reloadShortcutButton;
 @property (nonatomic, strong) NSButton *reloadShortcutResetButton;
+@property (nonatomic, strong) NSButton *windowVisibilityShortcutEnabledCheckbox;
+@property (nonatomic, strong) NSButton *windowVisibilityShortcutButton;
+@property (nonatomic, strong) NSButton *windowVisibilityShortcutResetButton;
 @property (nonatomic, strong) NSTextField *keyboardHintLabel;
 @property (nonatomic, assign) BOOL recordingReloadShortcut;
+@property (nonatomic, assign) BOOL recordingWindowVisibilityShortcut;
 @property (nonatomic, strong, nullable) id reloadShortcutRecordMonitor;
+@property (nonatomic, strong, nullable) id windowVisibilityShortcutRecordMonitor;
 
 @property (nonatomic, strong) SBTextField *serverURLField;
 @property (nonatomic, strong) SBTextField *serverEmailField;
@@ -187,6 +193,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 
 - (void)dealloc {
     [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -583,9 +590,35 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     reloadShortcutRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     reloadShortcutRow.spacing = 12;
     reloadShortcutRow.alignment = NSLayoutAttributeCenterY;
+
+    self.windowVisibilityShortcutEnabledCheckbox =
+        [NSButton checkboxWithTitle:@"启用显示/隐藏窗口快捷键"
+                             target:self
+                             action:@selector(windowVisibilityShortcutEnabledToggled:)];
+    self.windowVisibilityShortcutButton =
+        [NSButton buttonWithTitle:[BrowserKeyboardPreferences displayStringForWindowVisibilityShortcut]
+                           target:self
+                           action:@selector(windowVisibilityShortcutButtonClicked:)];
+    self.windowVisibilityShortcutButton.bezelStyle = NSBezelStyleRounded;
+    [self.windowVisibilityShortcutButton.widthAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+    self.windowVisibilityShortcutResetButton = [NSButton buttonWithTitle:@"恢复默认"
+                                                                  target:self
+                                                                  action:@selector(windowVisibilityShortcutResetClicked:)];
+    self.windowVisibilityShortcutResetButton.bezelStyle = NSBezelStyleRounded;
+    NSTextField *windowVisibilityCaption = [NSTextField labelWithString:@"显示/隐藏窗口"];
+    windowVisibilityCaption.font = [NSFont systemFontOfSize:12];
+    NSStackView *windowVisibilityShortcutRow = [NSStackView stackViewWithViews:@[
+        windowVisibilityCaption,
+        self.windowVisibilityShortcutButton,
+        self.windowVisibilityShortcutResetButton
+    ]];
+    windowVisibilityShortcutRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    windowVisibilityShortcutRow.spacing = 12;
+    windowVisibilityShortcutRow.alignment = NSLayoutAttributeCenterY;
+
     self.keyboardHintLabel = [self makeHint:
-        @"默认 F5。点击快捷键按钮后按下新组合即可更改；Esc 取消。"
-        @"⌘R 始终可用（查看 → 刷新）。"];
+        @"刷新默认 F5；显示/隐藏窗口默认 ⌘⇧⌥5（系统级，应用不在前台也可触发）。"
+        @"点击快捷键按钮后按下新组合即可更改；Esc 取消。⌘R 始终可用（查看 → 刷新）。"];
 
     // —— 隐私 ——
     self.clearWebsiteDataButton = [NSButton buttonWithTitle:@"清除网站数据…" target:self action:@selector(clearWebsiteDataClicked:)];
@@ -676,7 +709,9 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     [self addTabNamed:@"键盘"
            identifier:BrowserSettingsTabKeyboard
                 views:@[
-                    self.reloadShortcutEnabledCheckbox, reloadShortcutRow, self.keyboardHintLabel,
+                    self.reloadShortcutEnabledCheckbox, reloadShortcutRow,
+                    self.windowVisibilityShortcutEnabledCheckbox, windowVisibilityShortcutRow,
+                    self.keyboardHintLabel,
                 ]
             toTabView:self.tabView
            widthViews:@[self.keyboardHintLabel]];
@@ -834,8 +869,16 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     (void)tabView;
     (void)tabViewItem;
     // 离开「键盘」页时结束快捷键录制，避免焦点混乱。
+    BOOL stopped = NO;
     if (self.recordingReloadShortcut) {
         [self stopRecordingReloadShortcut];
+        stopped = YES;
+    }
+    if (self.recordingWindowVisibilityShortcut) {
+        [self stopRecordingWindowVisibilityShortcut];
+        stopped = YES;
+    }
+    if (stopped) {
         [self refreshKeyboardShortcutUI];
     }
 }
@@ -847,27 +890,48 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 
 - (void)keyboardPreferencesDidChange:(NSNotification *)note {
     (void)note;
-    if (self.recordingReloadShortcut) {
+    if (self.recordingReloadShortcut || self.recordingWindowVisibilityShortcut) {
         return;
     }
     [self refreshKeyboardShortcutUI];
 }
 
 - (void)refreshKeyboardShortcutUI {
-    BOOL enabled = [BrowserKeyboardPreferences reloadShortcutEnabled];
-    self.reloadShortcutEnabledCheckbox.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    self.reloadShortcutButton.enabled = enabled;
-    self.reloadShortcutResetButton.enabled = enabled && !self.recordingReloadShortcut;
+    BOOL reloadEnabled = [BrowserKeyboardPreferences reloadShortcutEnabled];
+    self.reloadShortcutEnabledCheckbox.state = reloadEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.reloadShortcutButton.enabled = reloadEnabled && !self.recordingWindowVisibilityShortcut;
+    self.reloadShortcutResetButton.enabled = reloadEnabled && !self.recordingReloadShortcut
+        && !self.recordingWindowVisibilityShortcut;
     if (self.recordingReloadShortcut) {
         self.reloadShortcutButton.title = @"按下新快捷键…";
     } else {
         self.reloadShortcutButton.title = [BrowserKeyboardPreferences displayStringForReloadShortcut];
     }
+
+    BOOL visibilityEnabled = [BrowserKeyboardPreferences windowVisibilityShortcutEnabled];
+    self.windowVisibilityShortcutEnabledCheckbox.state =
+        visibilityEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.windowVisibilityShortcutButton.enabled =
+        visibilityEnabled && !self.recordingReloadShortcut;
+    self.windowVisibilityShortcutResetButton.enabled =
+        visibilityEnabled && !self.recordingWindowVisibilityShortcut && !self.recordingReloadShortcut;
+    if (self.recordingWindowVisibilityShortcut) {
+        self.windowVisibilityShortcutButton.title = @"按下新快捷键…";
+    } else {
+        self.windowVisibilityShortcutButton.title =
+            [BrowserKeyboardPreferences displayStringForWindowVisibilityShortcut];
+    }
+}
+
+- (void)updateHotkeyRecordingSuspension {
+    BOOL recording = self.recordingReloadShortcut || self.recordingWindowVisibilityShortcut;
+    [[BrowserWindowVisibilityHotkeyController sharedController] setSuspended:recording];
 }
 
 - (void)reloadShortcutEnabledToggled:(id)sender {
     (void)sender;
     [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
     [BrowserKeyboardPreferences setReloadShortcutEnabled:
         (self.reloadShortcutEnabledCheckbox.state == NSControlStateValueOn)];
     [self refreshKeyboardShortcutUI];
@@ -876,6 +940,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 - (void)reloadShortcutResetClicked:(id)sender {
     (void)sender;
     [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
     [BrowserKeyboardPreferences resetReloadShortcutToDefault];
     [self refreshKeyboardShortcutUI];
 }
@@ -887,6 +952,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         [self refreshKeyboardShortcutUI];
         return;
     }
+    [self stopRecordingWindowVisibilityShortcut];
     [self startRecordingReloadShortcut];
 }
 
@@ -895,6 +961,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         return;
     }
     self.recordingReloadShortcut = YES;
+    [self updateHotkeyRecordingSuspension];
     [self refreshKeyboardShortcutUI];
     __weak typeof(self) weakSelf = self;
     self.reloadShortcutRecordMonitor =
@@ -910,6 +977,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         [NSEvent removeMonitor:self.reloadShortcutRecordMonitor];
         self.reloadShortcutRecordMonitor = nil;
     }
+    [self updateHotkeyRecordingSuspension];
 }
 
 - (NSEvent *)handleReloadShortcutRecordEvent:(NSEvent *)event {
@@ -917,31 +985,110 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
         return event;
     }
 
-    // Esc：取消录制
-    NSEventModifierFlags mods =
-        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-    BOOL cmd = (mods & NSEventModifierFlagCommand) != 0;
-    BOOL alt = (mods & NSEventModifierFlagOption) != 0;
-    BOOL ctrl = (mods & NSEventModifierFlagControl) != 0;
-    if (event.keyCode == 53 && !cmd && !alt && !ctrl) {
+    if ([self shouldCancelShortcutRecordingForEvent:event]) {
         [self stopRecordingReloadShortcut];
         [self refreshKeyboardShortcutUI];
         return nil;
     }
-
-    // 忽略纯修饰键（Shift / Ctrl / Opt / Cmd）
-    switch (event.keyCode) {
-        case 54: case 55: case 56: case 57: case 58:
-        case 59: case 60: case 61: case 62: case 63:
-            return nil;
-        default:
-            break;
+    if ([self isModifierOnlyKeyCode:event.keyCode]) {
+        return nil;
     }
 
     [BrowserKeyboardPreferences setReloadShortcutFromEvent:event];
     [self stopRecordingReloadShortcut];
     [self refreshKeyboardShortcutUI];
     return nil;
+}
+
+- (void)windowVisibilityShortcutEnabledToggled:(id)sender {
+    (void)sender;
+    [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
+    [BrowserKeyboardPreferences setWindowVisibilityShortcutEnabled:
+        (self.windowVisibilityShortcutEnabledCheckbox.state == NSControlStateValueOn)];
+    [self refreshKeyboardShortcutUI];
+}
+
+- (void)windowVisibilityShortcutResetClicked:(id)sender {
+    (void)sender;
+    [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
+    [BrowserKeyboardPreferences resetWindowVisibilityShortcutToDefault];
+    [self refreshKeyboardShortcutUI];
+}
+
+- (void)windowVisibilityShortcutButtonClicked:(id)sender {
+    (void)sender;
+    if (self.recordingWindowVisibilityShortcut) {
+        [self stopRecordingWindowVisibilityShortcut];
+        [self refreshKeyboardShortcutUI];
+        return;
+    }
+    [self stopRecordingReloadShortcut];
+    [self startRecordingWindowVisibilityShortcut];
+}
+
+- (void)startRecordingWindowVisibilityShortcut {
+    if (self.recordingWindowVisibilityShortcut) {
+        return;
+    }
+    self.recordingWindowVisibilityShortcut = YES;
+    [self updateHotkeyRecordingSuspension];
+    [self refreshKeyboardShortcutUI];
+    __weak typeof(self) weakSelf = self;
+    self.windowVisibilityShortcutRecordMonitor =
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                              handler:^NSEvent *(NSEvent *event) {
+            return [weakSelf handleWindowVisibilityShortcutRecordEvent:event];
+        }];
+}
+
+- (void)stopRecordingWindowVisibilityShortcut {
+    self.recordingWindowVisibilityShortcut = NO;
+    if (self.windowVisibilityShortcutRecordMonitor) {
+        [NSEvent removeMonitor:self.windowVisibilityShortcutRecordMonitor];
+        self.windowVisibilityShortcutRecordMonitor = nil;
+    }
+    [self updateHotkeyRecordingSuspension];
+}
+
+- (NSEvent *)handleWindowVisibilityShortcutRecordEvent:(NSEvent *)event {
+    if (!self.recordingWindowVisibilityShortcut || self.window != NSApp.keyWindow) {
+        return event;
+    }
+
+    if ([self shouldCancelShortcutRecordingForEvent:event]) {
+        [self stopRecordingWindowVisibilityShortcut];
+        [self refreshKeyboardShortcutUI];
+        return nil;
+    }
+    if ([self isModifierOnlyKeyCode:event.keyCode]) {
+        return nil;
+    }
+
+    [BrowserKeyboardPreferences setWindowVisibilityShortcutFromEvent:event];
+    [self stopRecordingWindowVisibilityShortcut];
+    [self refreshKeyboardShortcutUI];
+    return nil;
+}
+
+- (BOOL)shouldCancelShortcutRecordingForEvent:(NSEvent *)event {
+    NSEventModifierFlags mods =
+        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    BOOL cmd = (mods & NSEventModifierFlagCommand) != 0;
+    BOOL alt = (mods & NSEventModifierFlagOption) != 0;
+    BOOL ctrl = (mods & NSEventModifierFlagControl) != 0;
+    return event.keyCode == 53 && !cmd && !alt && !ctrl;
+}
+
+- (BOOL)isModifierOnlyKeyCode:(unsigned short)keyCode {
+    switch (keyCode) {
+        case 54: case 55: case 56: case 57: case 58:
+        case 59: case 60: case 61: case 62: case 63:
+            return YES;
+        default:
+            return NO;
+    }
 }
 
 - (void)persistServerFields {
@@ -1736,6 +1883,7 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
 
 - (void)showWindow:(id)sender {
     [self stopRecordingReloadShortcut];
+    [self stopRecordingWindowVisibilityShortcut];
     [self selectCurrentSearchEngineInPopUp];
     [self refreshDefaultBrowserStatus];
     self.clearWebsiteDataStatusLabel.stringValue = @"缓存、Cookie 与网站本地存储";
