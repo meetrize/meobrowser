@@ -2171,6 +2171,12 @@ static const CGFloat kTrafficLightDownwardOffset = 1.0;
     [self.presentationFullscreenController toggle];
 }
 
+- (void)exitPresentationFullscreenIfNeeded {
+    if (self.presentationFullscreenController.isActive) {
+        [self.presentationFullscreenController exit];
+    }
+}
+
 - (BOOL)canEnterPresentationFullscreen {
     if (self.window.attachedSheet) {
         return NO;

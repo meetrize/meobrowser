@@ -98,6 +98,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)reloadPage:(nullable id)sender;
 - (void)hardReloadPage:(nullable id)sender;
 - (void)togglePresentationFullscreen:(nullable id)sender;
+/// 若处于网页全屏则退出（快捷键隐藏窗口前调用，避免全屏过渡中 orderOut 崩溃）。
+- (void)exitPresentationFullscreenIfNeeded;
 - (void)focusAddressBar:(nullable id)sender;
 @property (nonatomic, assign, getter=isCompactModeEnabled) BOOL compactModeEnabled;
 @property (nonatomic, assign, getter=isAlwaysOnTopEnabled) BOOL alwaysOnTopEnabled;

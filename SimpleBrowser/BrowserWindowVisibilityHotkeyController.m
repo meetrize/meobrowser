@@ -8,11 +8,20 @@
 static const UInt32 kWindowVisibilityHotKeyID = 'mbwv';
 static EventHandlerRef sHotKeyHandlerRef = NULL;
 
+static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHandler,
+                                                     EventRef event,
+                                                     void *userData);
+
 @interface BrowserWindowVisibilityHotkeyController ()
 @property (nonatomic, assign) BOOL installed;
 @property (nonatomic, assign) BOOL suspended;
 @property (nonatomic, assign) EventHotKeyRef hotKeyRef;
 @property (nonatomic, assign) BOOL hotKeyRegistered;
+/// 快捷键主动隐藏（与 Cmd+H / 关闭区分，供 terminate 判定）。
+@property (nonatomic, assign) BOOL hiddenByHotkey;
+@property (nonatomic, assign) BOOL toggleInProgress;
+@property (nonatomic, assign) BOOL toggleScheduled;
+@property (nonatomic, strong, nullable) NSPanel *keepAlivePanel;
 @end
 
 @implementation BrowserWindowVisibilityHotkeyController
@@ -40,16 +49,20 @@ static EventHandlerRef sHotKeyHandlerRef = NULL;
                                              selector:@selector(keyboardPreferencesDidChange:)
                                                  name:BrowserKeyboardPreferencesDidChangeNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(applicationDidUnhide:)
+                                                 name:NSApplicationDidUnhideNotification
+                                               object:nil];
     [self ensureEventHandlerInstalled];
     [self reloadHotKeyRegistration];
 }
 
 - (void)uninstall {
     [self unregisterHotKey];
+    [self destroyKeepAlivePanel];
+    self.hiddenByHotkey = NO;
     if (self.installed) {
-        [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                        name:BrowserKeyboardPreferencesDidChangeNotification
-                                                      object:nil];
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
         self.installed = NO;
     }
 }
@@ -62,9 +75,22 @@ static EventHandlerRef sHotKeyHandlerRef = NULL;
     [self reloadHotKeyRegistration];
 }
 
+- (BOOL)areBrowserWindowsHiddenByHotkey {
+    return self.hiddenByHotkey || NSApp.isHidden;
+}
+
 - (void)keyboardPreferencesDidChange:(NSNotification *)note {
     (void)note;
     [self reloadHotKeyRegistration];
+}
+
+- (void)applicationDidUnhide:(NSNotification *)note {
+    (void)note;
+    // Dock / Cmd+H 恢复后清掉隐藏标记，并去掉保活窗。
+    if (self.hiddenByHotkey && !NSApp.isHidden) {
+        self.hiddenByHotkey = NO;
+        [self destroyKeepAlivePanel];
+    }
 }
 
 #pragma mark - Carbon hotkey
@@ -99,9 +125,17 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
     if (hotKeyID.id != kWindowVisibilityHotKeyID) {
         return eventNotHandledErr;
     }
+
+    BrowserWindowVisibilityHotkeyController *controller =
+        [BrowserWindowVisibilityHotkeyController sharedController];
+    // 合并连击，避免 hide/show 重入把 AppKit 打崩。
+    if (controller.toggleScheduled) {
+        return noErr;
+    }
+    controller.toggleScheduled = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [[BrowserWindowVisibilityHotkeyController sharedController]
-            toggleBrowserWindowsVisibility:nil];
+        controller.toggleScheduled = NO;
+        [controller toggleBrowserWindowsVisibility:nil];
     });
     return noErr;
 }
@@ -157,6 +191,40 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
     }
 }
 
+#pragma mark - Keep-alive window
+
+/// AppKit 在 orderOut 最后一扇窗时会问「是否退出」；保活窗保证始终有窗口存活。
+- (void)ensureKeepAlivePanel {
+    if (self.keepAlivePanel) {
+        return;
+    }
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(-10000, -10000, 1, 1)
+                                                styleMask:NSWindowStyleMaskBorderless
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    panel.releasedWhenClosed = NO;
+    panel.hidesOnDeactivate = NO;
+    panel.excludedFromWindowsMenu = YES;
+    panel.opaque = NO;
+    panel.alphaValue = 0.0;
+    panel.ignoresMouseEvents = YES;
+    panel.collectionBehavior = NSWindowCollectionBehaviorTransient
+        | NSWindowCollectionBehaviorIgnoresCycle
+        | NSWindowCollectionBehaviorStationary;
+    panel.level = kCGMinimumWindowLevel;
+    [panel orderBack:nil];
+    self.keepAlivePanel = panel;
+}
+
+- (void)destroyKeepAlivePanel {
+    NSPanel *panel = self.keepAlivePanel;
+    self.keepAlivePanel = nil;
+    if (panel) {
+        // 只 orderOut，勿 close，避免再次踩上「最后一窗即退出」。
+        [panel orderOut:nil];
+    }
+}
+
 #pragma mark - Show / hide
 
 - (NSArray<BrowserWindowController *> *)browserWindowControllers {
@@ -178,19 +246,30 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
 }
 
 - (void)hideAllBrowserWindows {
+    [self ensureKeepAlivePanel];
+    self.hiddenByHotkey = YES;
+
+    // 仅退出我们自己的网页全屏；系统 Space 全屏交给 NSApp hide 处理。
+    // 不要在 hide 前 toggleFullScreen——异步全屏过渡 + hide 会间歇性崩。
     for (BrowserWindowController *wc in [self browserWindowControllers]) {
-        NSWindow *window = wc.window;
-        if (!window) {
-            continue;
-        }
-        if (window.isMiniaturized) {
-            [window deminiaturize:nil];
-        }
-        [window orderOut:nil];
+        [wc exitPresentationFullscreenIfNeeded];
+    }
+
+    // 只用系统 Hide：对全屏/多窗更稳，也不会因「最后一窗」退出。
+    // 不要再 orderOut——会破坏 unhide 时 AppKit 对窗口可见性的恢复。
+    if (!NSApp.isHidden) {
+        [NSApp hide:nil];
     }
 }
 
 - (void)showAllBrowserWindows {
+    self.hiddenByHotkey = NO;
+    [self destroyKeepAlivePanel];
+
+    if (NSApp.isHidden) {
+        [NSApp unhide:nil];
+    }
+
     NSArray<BrowserWindowController *> *controllers = [self browserWindowControllers];
     if (controllers.count == 0) {
         id delegate = NSApp.delegate;
@@ -212,24 +291,41 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
         [window orderFront:nil];
         preferred = window;
     }
-    [MeoApplication activateFrontWindowOnlyPreferring:preferred];
+    if (preferred) {
+        [MeoApplication activateFrontWindowOnlyPreferring:preferred];
+    } else {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
 }
 
 - (void)toggleBrowserWindowsVisibility:(id)sender {
     (void)sender;
-    if ([self hasVisibleBrowserWindow]) {
-        [self hideAllBrowserWindows];
-    } else {
-        [self showAllBrowserWindows];
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self toggleBrowserWindowsVisibility:nil];
+        });
+        return;
+    }
+    if (self.toggleInProgress) {
+        return;
+    }
+    self.toggleInProgress = YES;
+    @try {
+        if (NSApp.isHidden || self.hiddenByHotkey || ![self hasVisibleBrowserWindow]) {
+            [self showAllBrowserWindows];
+        } else {
+            [self hideAllBrowserWindows];
+        }
+    } @finally {
+        self.toggleInProgress = NO;
     }
 }
 
 - (BOOL)revealHiddenBrowserWindowsIfNeeded {
     NSArray<BrowserWindowController *> *controllers = [self browserWindowControllers];
-    if (controllers.count == 0) {
-        return NO;
-    }
-    if ([self hasVisibleBrowserWindow]) {
+    BOOL needsReveal = NSApp.isHidden || self.hiddenByHotkey
+        || (controllers.count > 0 && ![self hasVisibleBrowserWindow]);
+    if (!needsReveal) {
         return NO;
     }
     [self showAllBrowserWindows];

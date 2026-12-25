@@ -528,9 +528,12 @@
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
-    // macOS 上 orderOut 最后一扇窗也会走到这里；快捷键隐藏时窗口仍在
-    // _browserWindows 中，必须返回 NO，否则会被当成「崩溃式退出」。
+    // macOS 上 orderOut / Hide 最后一扇窗也会走到这里。
+    // 快捷键隐藏态、或浏览器控制器仍在列表中时，绝不能退出。
     // 用户真正点关闭时，windowWillClose 会先把控制器移出列表，此处再返回 YES。
+    if ([[BrowserWindowVisibilityHotkeyController sharedController] areBrowserWindowsHiddenByHotkey]) {
+        return NO;
+    }
     return _browserWindows.count == 0;
 }
 

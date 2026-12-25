@@ -14,7 +14,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// 设置页录制快捷键期间暂停，避免旧键仍触发显隐。
 - (void)setSuspended:(BOOL)suspended;
 
-/// 切换所有浏览器窗口的显示/隐藏（不含设置窗、预热窗）。
+/// 当前是否处于快捷键隐藏态（含 App hide / 窗口 orderOut）。
+- (BOOL)areBrowserWindowsHiddenByHotkey;
+
+/// 切换所有浏览器窗口的显示/隐藏（不含预热窗）。
 - (void)toggleBrowserWindowsVisibility:(nullable id)sender;
 
 /// 若有被隐藏的浏览器窗口则全部显示；供 Dock 点击等路径复用。
