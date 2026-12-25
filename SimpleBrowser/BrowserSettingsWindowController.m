@@ -617,7 +617,8 @@ NSString * const BrowserSettingsTabAIAssistant = @"ai-assistant";
     windowVisibilityShortcutRow.alignment = NSLayoutAttributeCenterY;
 
     self.keyboardHintLabel = [self makeHint:
-        @"刷新默认 F5；显示/隐藏窗口默认 ⌘⇧⌥5（系统级，应用不在前台也可触发）。"
+        @"刷新默认 F5；显示/隐藏窗口默认 ⌘⇧⌥5（系统级）。"
+        @"行为：不在最前则置前；正在最前则隐藏；已隐藏则显示并置前。"
         @"点击快捷键按钮后按下新组合即可更改；Esc 取消。⌘R 始终可用（查看 → 刷新）。"];
 
     // —— 隐私 ——

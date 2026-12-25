@@ -298,6 +298,17 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
     }
 }
 
+/// 浏览器是否处于「最前」：应用激活且至少有一扇可见浏览器窗。
+- (BOOL)isBrowserFrontmost {
+    if (NSApp.isHidden || self.hiddenByHotkey) {
+        return NO;
+    }
+    if (!NSApp.isActive) {
+        return NO;
+    }
+    return [self hasVisibleBrowserWindow];
+}
+
 - (void)toggleBrowserWindowsVisibility:(id)sender {
     (void)sender;
     if (![NSThread isMainThread]) {
@@ -311,10 +322,11 @@ static OSStatus BrowserWindowVisibilityHotKeyHandler(EventHandlerCallRef nextHan
     }
     self.toggleInProgress = YES;
     @try {
-        if (NSApp.isHidden || self.hiddenByHotkey || ![self hasVisibleBrowserWindow]) {
-            [self showAllBrowserWindows];
-        } else {
+        // 三态：已隐藏 → 显示置前；可见但不在最前 → 只置前；正在最前 → 隐藏。
+        if ([self isBrowserFrontmost]) {
             [self hideAllBrowserWindows];
+        } else {
+            [self showAllBrowserWindows];
         }
     } @finally {
         self.toggleInProgress = NO;
