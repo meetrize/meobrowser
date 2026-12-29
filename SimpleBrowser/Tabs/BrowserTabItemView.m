@@ -992,7 +992,8 @@ NSColor *BrowserTabActiveFillColor(void) {
 - (void)mouseDown:(NSEvent *)event {
     [[BrowserTabHoverTipWindow shared] cancelForView:self];
 
-    if (event.type == NSEventTypeLeftMouseDown && event.clickCount >= 2) {
+    // == 2（非 >= 2）：双击间隔内 clickCount 会继续到 3+，否则关完一个再点另一个会误关。
+    if (event.type == NSEventTypeLeftMouseDown && event.clickCount == 2) {
         if (!self.tabPinned && self.onClose) {
             self.onClose();
         }
