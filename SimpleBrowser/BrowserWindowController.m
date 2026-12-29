@@ -4473,13 +4473,17 @@ applyScraperDraftRecipe:(id)recipe {
         __weak BrowserWebView *weakBrowserWebView = browserWebView;
         browserWebView.openURLHandler = ^(NSURL *url) {
             typeof(self) strongSelf = weakSelf;
+            BrowserWebView *strongWebView = weakBrowserWebView;
             if (!strongSelf) {
                 return;
             }
             if ([strongSelf openURLInExternalApplicationIfNeeded:url]) {
                 return;
             }
-            [strongSelf.tabController addTabWithURL:url];
+            BrowserTab *opener = strongWebView
+                ? [strongSelf.tabController tabForWebView:strongWebView]
+                : strongSelf.tabController.selectedTab;
+            [strongSelf.tabController addTabWithURL:url select:YES activationReturnTab:opener];
         };
         browserWebView.openURLInNewWindowHandler = ^(NSURL *url) {
             typeof(self) strongSelf = weakSelf;
@@ -8260,7 +8264,9 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
         && (navigationAction.modifierFlags & NSEventModifierFlagCommand) != 0) {
         NSURL *url = navigationAction.request.URL;
         if (url) {
-            [self.tabController addTabWithURL:url];
+            BrowserTab *opener = [self.tabController tabForWebView:webView]
+                ?: self.tabController.selectedTab;
+            [self.tabController addTabWithURL:url select:YES activationReturnTab:opener];
         }
         decisionHandler(WKNavigationActionPolicyCancel);
         return;
@@ -8876,7 +8882,9 @@ createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
             if (browserWebView.openURLInNewWindowHandler) {
                 browserWebView.openURLInNewWindowHandler(newWindowURL);
             } else {
-                [self.tabController addTabWithURL:newWindowURL];
+                BrowserTab *opener = [self.tabController tabForWebView:webView]
+                    ?: self.tabController.selectedTab;
+                [self.tabController addTabWithURL:newWindowURL select:YES activationReturnTab:opener];
             }
             return nil;
         }

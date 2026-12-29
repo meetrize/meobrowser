@@ -65,6 +65,7 @@ static void *kBrowserTabWebViewTitleContext = &kBrowserTabWebViewTitleContext;
     if (opener.relatedPopupRetainCount > 0) {
         opener.relatedPopupRetainCount -= 1;
     }
+    // activationReturnTab 由关闭流程在 prepareForClose 前另行读取，此处不清除。
 }
 
 - (BOOL)isHibernated {

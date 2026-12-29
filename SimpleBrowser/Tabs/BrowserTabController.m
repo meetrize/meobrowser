@@ -141,10 +141,16 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
 }
 
 - (BrowserTab *)addTabWithURL:(NSURL *)url {
-    return [self addTabWithURL:url select:YES];
+    return [self addTabWithURL:url select:YES activationReturnTab:nil];
 }
 
 - (BrowserTab *)addTabWithURL:(NSURL *)url select:(BOOL)select {
+    return [self addTabWithURL:url select:select activationReturnTab:nil];
+}
+
+- (BrowserTab *)addTabWithURL:(NSURL *)url
+                       select:(BOOL)select
+          activationReturnTab:(BrowserTab *)activationReturnTab {
     BrowserTab *tab = [BrowserTab tabWithConfiguration:self.configuration];
     url = [BrowserWebView publicURLFromInternalURL:url] ?: url;
     // 只占位，不在此处 load：等 refreshTabsUI 挂上 navigationDelegate 后再加载。
@@ -155,6 +161,9 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
         tab.title = name.length > 0 ? name : @"本地文件";
     } else {
         tab.title = url.host.length > 0 ? url.host : (url.absoluteString.length > 0 ? url.absoluteString : @"新标签页");
+    }
+    if (activationReturnTab != nil && activationReturnTab != tab) {
+        tab.activationReturnTab = activationReturnTab;
     }
     [self.mutableTabs addObject:tab];
     if (select) {
@@ -194,6 +203,7 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
     }
     if (opener != nil && opener != tab) {
         tab.relatedOpenerTab = opener;
+        tab.activationReturnTab = opener;
         opener.relatedPopupRetainCount += 1;
     }
     [self.mutableTabs addObject:tab];
@@ -234,6 +244,7 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
     }
 
     BOOL wasSelected = (tab == self.selectedTab);
+    BrowserTab *activationReturnTab = tab.activationReturnTab ?: tab.relatedOpenerTab;
 
     WKWebView *webView = tab.webView;
     if (webView != nil) {
@@ -256,11 +267,9 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
     }
 
     if (wasSelected) {
-        NSUInteger nextIndex = index > 0 ? index - 1 : 0;
-        if (nextIndex >= self.mutableTabs.count) {
-            nextIndex = self.mutableTabs.count - 1;
-        }
-        [self selectTabInternal:self.mutableTabs[nextIndex] notify:NO];
+        [self selectTabAfterClosingAtFormerIndex:index
+                            activationReturnTab:activationReturnTab
+                                         notify:NO];
     }
     [self notifyChange];
     return tab;
@@ -642,17 +651,35 @@ static BOOL BrowserTabIsEligibleForBudgetHibernation(BrowserTab *tab,
     }
 
     BOOL closingSelected = (tab == self.selectedTab);
+    // prepareForClose 前取回跳目标；网页打开的标签优先回到发起页。
+    BrowserTab *activationReturnTab = tab.activationReturnTab ?: tab.relatedOpenerTab;
     [[AIBridgeRegistry sharedRegistry] unbindTab:tab];
     [tab prepareForClose];
     [self.mutableTabs removeObjectAtIndex:index];
 
     if (closingSelected && self.mutableTabs.count > 0) {
-        NSUInteger nextIndex = index > 0 ? index - 1 : 0;
-        if (nextIndex >= self.mutableTabs.count) {
-            nextIndex = self.mutableTabs.count - 1;
-        }
-        [self selectTabInternal:self.mutableTabs[nextIndex] notify:NO];
+        [self selectTabAfterClosingAtFormerIndex:index
+                            activationReturnTab:activationReturnTab
+                                         notify:NO];
     }
+}
+
+/// 关闭/摘出选中标签后的下一选中：有仍存活的发起页则回发起页，否则回左侧邻标签。
+- (void)selectTabAfterClosingAtFormerIndex:(NSUInteger)formerIndex
+                       activationReturnTab:(nullable BrowserTab *)activationReturnTab
+                                    notify:(BOOL)notify {
+    if (activationReturnTab != nil) {
+        NSUInteger returnIndex = [self.mutableTabs indexOfObject:activationReturnTab];
+        if (returnIndex != NSNotFound) {
+            [self selectTabInternal:activationReturnTab notify:notify];
+            return;
+        }
+    }
+    NSUInteger nextIndex = formerIndex > 0 ? formerIndex - 1 : 0;
+    if (nextIndex >= self.mutableTabs.count) {
+        nextIndex = self.mutableTabs.count - 1;
+    }
+    [self selectTabInternal:self.mutableTabs[nextIndex] notify:notify];
 }
 
 - (void)rememberClosedTab:(BrowserTab *)tab atIndex:(NSUInteger)index {

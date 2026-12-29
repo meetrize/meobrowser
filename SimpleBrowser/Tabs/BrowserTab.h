@@ -53,6 +53,8 @@ typedef NS_ENUM(NSInteger, BrowserConnectionSecurityState) {
 @property (nonatomic, assign) NSInteger relatedPopupRetainCount;
 /// 若本标签由 createWebView 创建，指向发起 window.open 的标签。
 @property (nonatomic, weak, nullable) BrowserTab *relatedOpenerTab;
+/// 关闭本标签时优先回到的标签（网页内打开的新标签指向发起页；手动 ⌘T / + 新建为 nil）。
+@property (nonatomic, weak, nullable) BrowserTab *activationReturnTab;
 /// 当前主文档导航代际会话；超时看门狗须校验 generation。
 @property (nonatomic, strong, nullable) BrowserNavigationSession *navigationSession;
 /// 新导航会话开始时回调（用于挂上 T0 总超时）；在主线程触发。
